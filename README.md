@@ -21,7 +21,7 @@ then move the same code to bare metal.
 Build:
 
 ```powershell
-& "$env:LOCALAPPDATA\Android\Sdk\ndk\26.3.11579264\toolchains\llvm\prebuilt\windows-x86_64\bin\clang.exe" --target=armv7a-linux-androideabi23 -static -O2 -g -Wall -Wextra -funwind-tables -mfpu=neon-vfpv4 -o build\pixels first-pixels\pixels.c
+& "$env:LOCALAPPDATA\Android\Sdk\ndk\26.3.11579264\toolchains\llvm\prebuilt\windows-x86_64\bin\clang.exe" --target=armv7a-linux-androideabi23 -static -O2 -g -Wall -Wextra -funwind-tables -fno-emulated-tls -mfpu=neon-vfpv4 -o build\pixels first-pixels\pixels.c
 ```
 
 Run:
@@ -37,3 +37,18 @@ If the frame gets stuck, unplug it for ten seconds and it starts Android again.
 - `su 0 sh -c '...'` drops the quoted arguments here. Push a script instead.
 - `adb shell` turns LF into CRLF, which ruins binary data and checksums. Use `adb exec-out`.
 - Two stock programs to distrust: `iotv` (runs as root) and the Adups updater.
+- Static programs need `-fno-emulated-tls` and a 64-byte aligned thread-local
+  variable, or Android refuses to start them ("TLS segment is underaligned").
+- `FBIO_WAITFORVSYNC` succeeds but does not wait. Enable ioctl `0x4629` and poll
+  `/sys/class/graphics/fb0/vsync` instead.
+
+## Measured on the frame (2026-12-28)
+
+| What | Result |
+|---|---|
+| Screen refresh, synced | 34.2 Hz, no missed refreshes in 5 s |
+| Full-screen redraw (solid bars, one core) | 3.5 ms of a 29 ms frame |
+| adb while Android is paused | stays connected |
+| Framebuffer | 800x1280 portrait, 3 pages, red at bit 16, green 8, blue 0 |
+| Touch | landscape, x 0..1280, y 0..800; rotation to the screen not settled yet |
+| Recovery mode back to adb | 14 s |

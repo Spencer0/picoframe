@@ -28,7 +28,7 @@ while (((Get-Date) - $t).TotalSeconds -lt $Seconds + 15) {
     elseif (-not $shot -and $s -gt 20) {
         $shot = $true
         # cmd does the redirect because PowerShell 5.1 would corrupt binary output.
-        cmd /c "`"$adb`" exec-out su 0 dd if=/dev/graphics/fb0 bs=4096000 count=1 > `"$build\fb.raw`""
+        cmd /c "`"$adb`" exec-out su 0 dd if=/dev/graphics/fb0 bs=4096000 count=1 2^>/dev/null > `"$build\fb.raw`""
         "screenshot bytes: $((Get-Item "$build\fb.raw").Length)"
     }
     Start-Sleep 2

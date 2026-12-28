@@ -15,6 +15,14 @@
 #include <linux/fb.h>
 #include <linux/input.h>
 
+// FBIO_WAITFORVSYNC returns success here but does not wait. Rockchip's driver
+// signals each refresh through a sysfs file instead, once this ioctl enables it.
+#define RK_FBIOSET_VSYNC_ENABLE 0x4629
+
+// Android's static libc refuses to start unless the thread-local segment is
+// aligned to at least 32 bytes. This forces that. Build with -fno-emulated-tls.
+__attribute__((used)) static _Thread_local _Alignas(64) char tls_align = 1;
+
 static uint64_t now_us(void) {
     struct timespec t;
     clock_gettime(CLOCK_MONOTONIC, &t);
@@ -49,6 +57,17 @@ static int show(int fb, int page) {
     return ioctl(fb, FBIOPAN_DISPLAY, &v);
 }
 
+static int vsync_fd = -1;
+
+static int wait_vsync(void) {
+    char b[32];
+    struct pollfd p = {vsync_fd, POLLPRI | POLLERR, 0};
+    int r = poll(&p, 1, 100);
+    lseek(vsync_fd, 0, SEEK_SET);
+    if (read(vsync_fd, b, sizeof b) < 0) return -1;
+    return r > 0 ? 0 : -1;
+}
+
 int main(int argc, char **argv) {
     int secs = argc > 1 ? atoi(argv[1]) : 30;
     alarm(secs + 5); // hard stop, even if the loop below hangs
@@ -81,10 +100,15 @@ int main(int argc, char **argv) {
     }
     if (ioctl(fb, FBIOBLANK, FB_BLANK_UNBLANK)) printf("unblank: %s\n", strerror(errno));
 
+    int on = 1;
+    if (ioctl(fb, RK_FBIOSET_VSYNC_ENABLE, &on)) printf("vsync enable: %s\n", strerror(errno));
+    vsync_fd = open("/sys/class/graphics/fb0/vsync", O_RDONLY);
+    if (vsync_fd < 0) printf("vsync file: %s\n", strerror(errno));
+
     uint32_t bars[8] = {rgb(255, 255, 255), rgb(255, 255, 0), rgb(0, 255, 255), rgb(0, 255, 0),
                         rgb(255, 0, 255),   rgb(255, 0, 0),   rgb(0, 0, 255),   rgb(20, 20, 20)};
     uint64_t t0 = now_us(), draw = 0;
-    int frames = 0, pan_err = 0;
+    int frames = 0, pan_err = 0, sync_miss = 0;
     while (now_us() - t0 < 5000000) {
         int page = frames & 1;
         uint64_t a = now_us();
@@ -92,11 +116,12 @@ int main(int argc, char **argv) {
         rect(page, 0, (frames * 8) % 1280, 800, 24, rgb(255, 128, 0));
         draw += now_us() - a;
         if (show(fb, page)) pan_err = errno;
+        if (wait_vsync()) sync_miss++;
         frames++;
     }
     double el = (now_us() - t0) / 1e6;
-    printf("bars: %d frames in %.2fs = %.1f fps, full redraw %.1f ms avg, pan error: %s\n", frames, el,
-           frames / el, draw / 1000.0 / frames, pan_err ? strerror(pan_err) : "none");
+    printf("bars: %d frames in %.2fs = %.1f fps, full redraw %.1f ms avg, pan error: %s, vsync timeouts: %d\n", frames, el,
+           frames / el, draw / 1000.0 / frames, pan_err ? strerror(pan_err) : "none", sync_miss);
 
     // Corner markers show orientation: white = (0,0), red = +x, green = +y.
     rect(0, 0, 0, v.xres, v.yres, rgb(16, 16, 40));
@@ -115,7 +140,10 @@ int main(int argc, char **argv) {
             if (e.type == EV_ABS && e.code == ABS_MT_POSITION_X) x = e.value;
             if (e.type == EV_ABS && e.code == ABS_MT_POSITION_Y) y = e.value;
             if (e.type == EV_SYN && e.code == SYN_REPORT && x >= 0 && y >= 0) {
-                rect(0, x - 8, y - 8, 16, 16, bars[(touches / 40) % 7]);
+                // Touch is landscape (1280x800), the framebuffer portrait. There are two
+                // possible rotations: the colour under the finger tells us which is right.
+                rect(0, 799 - y - 8, x - 8, 16, 16, rgb(255, 255, 0));  // yellow
+                rect(0, y - 8, 1279 - x - 8, 16, 16, rgb(0, 255, 255)); // cyan
                 if (touches++ % 20 == 0) printf("touch %d %d\n", x, y);
             }
         }

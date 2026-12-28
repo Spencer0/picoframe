@@ -9,3 +9,6 @@ build/
 
 # Local tool settings
 .claude/settings.local.json
+
+# Downloaded third-party tools
+tools/

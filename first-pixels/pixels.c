@@ -1,5 +1,8 @@
 // First pixels: draws straight to fb0 and reads touch, with no Android framework.
-// Phase 1: moving colour bars, double buffered, to measure the real refresh rate.
+// This display ignores page flips (see flipprobe.c), and Android leaves any of the
+// three pages showing. So: draw into normal memory, then copy to the live page
+// right after each refresh.
+// Phase 1: moving colour bars, to measure speed.
 // Phase 2: paint with your finger. Exits by itself after argv[1] seconds.
 #include <errno.h>
 #include <fcntl.h>
@@ -29,7 +32,8 @@ static uint64_t now_us(void) {
     return (uint64_t)t.tv_sec * 1000000u + t.tv_nsec / 1000;
 }
 
-static uint8_t *mem;
+static uint8_t *mem;   // all three framebuffer pages
+static uint32_t *back; // what we draw into
 static struct fb_var_screeninfo v;
 static struct fb_fix_screeninfo f;
 
@@ -38,23 +42,29 @@ static uint32_t rgb(int r, int g, int b) {
     return a | (uint32_t)r << v.red.offset | (uint32_t)g << v.green.offset | (uint32_t)b << v.blue.offset;
 }
 
-static void rect(int page, int x, int y, int w, int h, uint32_t c) {
+static void rect(int x, int y, int w, int h, uint32_t c) {
     int x1 = x + w, y1 = y + h;
     if (x < 0) x = 0;
     if (y < 0) y = 0;
     if (x1 > (int)v.xres) x1 = v.xres;
     if (y1 > (int)v.yres) y1 = v.yres;
     for (int j = y; j < y1; j++) {
-        uint32_t *p = (uint32_t *)(mem + (size_t)(page * v.yres + j) * f.line_length);
+        uint32_t *p = back + j * v.xres;
         for (int i = x; i < x1; i++) p[i] = c;
     }
 }
 
-static int show(int fb, int page) {
-    v.xoffset = 0;
-    v.yoffset = page * v.yres;
-    v.activate = FB_ACTIVATE_VBL;
-    return ioctl(fb, FBIOPAN_DISPLAY, &v);
+// Which page the display controller is really showing, or -1.
+static int live_page(void) {
+    char b[2048];
+    int fd = open("/sys/class/graphics/fb0/disp_info", O_RDONLY);
+    int n = fd < 0 ? 0 : read(fd, b, sizeof b - 1);
+    if (fd >= 0) close(fd);
+    b[n > 0 ? n : 0] = 0;
+    char *p = strstr(b, "YRGB buffer addr:");
+    if (!p) return -1;
+    uint32_t off = strtoul(p + 17, NULL, 16) - (uint32_t)f.smem_start, size = f.line_length * v.yres;
+    return off % size || off / size > 2 ? -1 : (int)(off / size);
 }
 
 static int vsync_fd = -1;
@@ -66,6 +76,18 @@ static int wait_vsync(void) {
     lseek(vsync_fd, 0, SEEK_SET);
     if (read(vsync_fd, b, sizeof b) < 0) return -1;
     return r > 0 ? 0 : -1;
+}
+
+static int live, sync_miss;
+static uint64_t copy_us, copy_max;
+
+static void present(void) {
+    if (wait_vsync()) sync_miss++;
+    uint64_t a = now_us();
+    memcpy(mem + (size_t)live * v.yres * f.line_length, back, (size_t)v.yres * f.line_length);
+    a = now_us() - a;
+    copy_us += a;
+    if (a > copy_max) copy_max = a;
 }
 
 int main(int argc, char **argv) {
@@ -88,8 +110,8 @@ int main(int argc, char **argv) {
     ioctl(ts, EVIOCGABS(ABS_MT_POSITION_Y), &ay);
     printf("touch range x %d..%d y %d..%d\n", ax.minimum, ax.maximum, ay.minimum, ay.maximum);
 
-    size_t need = (size_t)f.line_length * v.yres * 2;
-    if (v.bits_per_pixel != 32 || v.yres_virtual < v.yres * 2 || f.smem_len < need) {
+    size_t need = (size_t)f.line_length * v.yres * 3;
+    if (v.bits_per_pixel != 32 || v.yres_virtual < v.yres * 3 || f.line_length != v.xres * 4 || f.smem_len < need) {
         printf("unexpected framebuffer layout, stopping\n");
         return 1;
     }
@@ -98,6 +120,10 @@ int main(int argc, char **argv) {
         perror("mmap");
         return 1;
     }
+    back = malloc(v.yres * f.line_length);
+    live = live_page();
+    printf("live page %d\n", live);
+    if (!back || live < 0) return 1;
     if (ioctl(fb, FBIOBLANK, FB_BLANK_UNBLANK)) printf("unblank: %s\n", strerror(errno));
 
     int on = 1;
@@ -108,27 +134,26 @@ int main(int argc, char **argv) {
     uint32_t bars[8] = {rgb(255, 255, 255), rgb(255, 255, 0), rgb(0, 255, 255), rgb(0, 255, 0),
                         rgb(255, 0, 255),   rgb(255, 0, 0),   rgb(0, 0, 255),   rgb(20, 20, 20)};
     uint64_t t0 = now_us(), draw = 0;
-    int frames = 0, pan_err = 0, sync_miss = 0;
+    int frames = 0;
     while (now_us() - t0 < 5000000) {
-        int page = frames & 1;
         uint64_t a = now_us();
-        for (int i = 0; i < 8; i++) rect(page, 0, i * 160, 800, 160, bars[i]);
-        rect(page, 0, (frames * 8) % 1280, 800, 24, rgb(255, 128, 0));
+        for (int i = 0; i < 8; i++) rect(0, i * 160, 800, 160, bars[i]);
+        rect(0, (frames * 8) % 1280, 800, 24, rgb(255, 128, 0));
         draw += now_us() - a;
-        if (show(fb, page)) pan_err = errno;
-        if (wait_vsync()) sync_miss++;
+        present();
         frames++;
     }
     double el = (now_us() - t0) / 1e6;
-    printf("bars: %d frames in %.2fs = %.1f fps, full redraw %.1f ms avg, pan error: %s, vsync timeouts: %d\n", frames, el,
-           frames / el, draw / 1000.0 / frames, pan_err ? strerror(pan_err) : "none", sync_miss);
+    printf("bars: %d frames in %.2fs = %.1f fps, draw %.1f ms, copy %.1f ms avg %.1f max, vsync timeouts %d\n",
+           frames, el, frames / el, draw / 1000.0 / frames, copy_us / 1000.0 / frames, copy_max / 1000.0,
+           sync_miss);
 
     // Corner markers show orientation: white = (0,0), red = +x, green = +y.
-    rect(0, 0, 0, v.xres, v.yres, rgb(16, 16, 40));
-    rect(0, 0, 0, 100, 100, rgb(255, 255, 255));
-    rect(0, 700, 0, 100, 100, rgb(255, 0, 0));
-    rect(0, 0, 1180, 100, 100, rgb(0, 255, 0));
-    show(fb, 0);
+    rect(0, 0, v.xres, v.yres, rgb(16, 16, 40));
+    rect(0, 0, 100, 100, rgb(255, 255, 255));
+    rect(700, 0, 100, 100, rgb(255, 0, 0));
+    rect(0, 1180, 100, 100, rgb(0, 255, 0));
+    present();
     printf("paint phase\n");
 
     int x = -1, y = -1, touches = 0;
@@ -142,13 +167,14 @@ int main(int argc, char **argv) {
             if (e.type == EV_SYN && e.code == SYN_REPORT && x >= 0 && y >= 0) {
                 // Touch is landscape (1280x800), the framebuffer portrait. There are two
                 // possible rotations: the colour under the finger tells us which is right.
-                rect(0, 799 - y - 8, x - 8, 16, 16, rgb(255, 255, 0));  // yellow
-                rect(0, y - 8, 1279 - x - 8, 16, 16, rgb(0, 255, 255)); // cyan
+                rect(799 - y - 20, x - 20, 40, 40, rgb(255, 255, 0));  // yellow
+                rect(y - 20, 1279 - x - 20, 40, 40, rgb(0, 255, 255)); // cyan
                 if (touches++ % 20 == 0) printf("touch %d %d\n", x, y);
             }
         }
-        show(fb, 0);
+        present();
     }
+    printf("live page at end %d\n", live_page());
     printf("done, %d touch points\n", touches);
     return 0;
 }

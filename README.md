@@ -41,13 +41,20 @@ If the frame gets stuck, unplug it for ten seconds and it starts Android again.
   variable, or Android refuses to start them ("TLS segment is underaligned").
 - `FBIO_WAITFORVSYNC` succeeds but does not wait. Enable ioctl `0x4629` and poll
   `/sys/class/graphics/fb0/vsync` instead.
+- **Page flips are silently ignored** (`FBIOPAN_DISPLAY`, `FBIOPUT_VSCREENINFO`; see
+  `first-pixels/flipprobe.c`). Android leaves any of the three pages showing. Read the
+  live page from `/sys/class/graphics/fb0/disp_info`, draw off-screen, and copy to
+  that page right after vsync.
+- A framebuffer screenshot shows memory, not the screen. `run.ps1` only captures page
+  0, which may not be the live one. Check `live page` in the log, or ask a human.
 
 ## Measured on the frame (2026-12-28)
 
 | What | Result |
 |---|---|
-| Screen refresh, synced | 34.2 Hz, no missed refreshes in 5 s |
-| Full-screen redraw (solid bars, one core) | 3.5 ms of a 29 ms frame |
+| Screen refresh, synced | 34 Hz, no missed refreshes in 5 s |
+| Full-screen draw (solid bars, one core) | 3.5 ms of a 29 ms frame |
+| Copying a full frame to the screen | 8.2 ms average, 10.8 ms worst |
 | adb while Android is paused | stays connected |
 | Framebuffer | 800x1280 portrait, 3 pages, red at bit 16, green 8, blue 0 |
 | Touch | landscape, x 0..1280, y 0..800; rotation to the screen not settled yet |

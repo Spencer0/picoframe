@@ -1,4 +1,5 @@
 # On the frame, as root: pause Android if needed, then swap in the new program.
+# In our own OS there is no Android, and only the built-in copy is stopped.
 # Android stays paused until stock.sh runs or the frame is power cycled.
 D=/data/local/tmp/fr
 BL=/sys/class/backlight/rk28_bl
@@ -13,7 +14,10 @@ if [ -f $D/pid ]; then
     rm $D/pid
 fi
 
-if [ "$(getprop init.svc.zygote)" != stopped ]; then
+if [ "$(getprop ro.frameos)" = 1 ]; then
+    stop frameos # the built-in copy; "start frameos" or a restart brings it back
+    echo "our own OS, no Android"
+elif [ "$(getprop init.svc.zygote)" != stopped ]; then
     cat $BL/brightness > $D/brightness
     echo frloop > /sys/power/wake_lock
     stop

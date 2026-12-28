@@ -1,6 +1,7 @@
 """PC side of the frame: weather, the time, and a coding agent.
 
   python bridge/bridge.py          run it (leave the window open)
+  python bridge/bridge.py sim      the same for the Windows simulator, beside the frame's
   python bridge/bridge.py login    sign Claude Code in, once
 
 The frame connects through the USB cable (adb reverse) to a port that only this
@@ -32,7 +33,8 @@ WORK = os.path.join(ROOT, "workspace")
 CONFIG = os.path.join(ROOT, "bridge", "config.json")
 ADB = os.path.join(os.environ.get("LOCALAPPDATA", ""), "Android", "Sdk", "platform-tools", "adb.exe")
 KEY_PATH = "/data/local/tmp/fr/bridge.key"
-PORT = 7777
+SIM_KEY = os.path.join(ROOT, "build", "sim", "bridge.key")
+PORT, SIM_PORT = 7777, 7778
 WEATHER_EVERY = 15 * 60
 MAX_ASK = 1000
 QUIET = getattr(subprocess, "CREATE_NO_WINDOW", 0)
@@ -303,7 +305,8 @@ def main():
         if not exe:
             sys.exit("Claude Code is not installed on this PC.")
         sys.exit(subprocess.call([exe, "auth", "login"], env=clean_env()))
-    if sys.argv[1:]:
+    sim = sys.argv[1:] == ["sim"]
+    if sys.argv[1:] and not sim:
         sys.exit(__doc__)
     state = {"client": None, "weather": None}
 
@@ -314,9 +317,20 @@ def main():
     state["send"] = send
     key = secrets.token_hex(16)
     threading.Thread(target=weather_loop, args=(state,), daemon=True).start()
-    threading.Thread(target=adb_loop, args=(key, state), daemon=True).start()
+    if sim:
+        os.makedirs(os.path.dirname(SIM_KEY), exist_ok=True)
+        with open(SIM_KEY, "w") as f:
+            f.write(key + "\n")
+    else:
+        threading.Thread(target=adb_loop, args=(key, state), daemon=True).start()
     print("bridge running; agent files go in", WORK, flush=True)
-    serve(PORT, key, Agent(send), state)
+    try:
+        serve(SIM_PORT if sim else PORT, key, Agent(send), state)
+    except OSError as e:
+        sys.exit("Is the bridge already running? %s" % e)
+    finally:
+        if sim and os.path.exists(SIM_KEY):
+            os.remove(SIM_KEY)
 
 
 if __name__ == "__main__":

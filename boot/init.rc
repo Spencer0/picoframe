@@ -1,0 +1,65 @@
+# Startup for the frame without Android. Runs under the frame's own init program,
+# from our image in the recovery slot. Built by tools-src/mkboot.py.
+
+on early-init
+    write /sys/fs/selinux/checkreqprot 0
+    setcon u:r:init:s0
+    start ueventd
+
+on init
+    export PATH /sbin:/system/bin:/system/xbin
+    export LD_LIBRARY_PATH /system/lib
+    export ANDROID_ROOT /system
+    export ANDROID_DATA /data
+    symlink /system/etc /etc
+    write /proc/sys/kernel/panic_on_oops 1
+    write /proc/sys/kernel/panic 5
+    write /sys/power/wake_lock frameos
+
+on fs
+    mkdir /dev/usb-ffs 0770 shell shell
+    mkdir /dev/usb-ffs/adb 0770 shell shell
+    mount functionfs adb /dev/usb-ffs/adb uid=2000,gid=2000
+    write /sys/class/android_usb/android0/f_ffs/aliases adb
+    mount ext4 /dev/block/platform/1021c000.rksdmmc/by-name/system /system wait ro noatime
+    mount ext4 /dev/block/platform/1021c000.rksdmmc/by-name/userdata /data wait noatime nosuid nodev noauto_da_alloc
+
+on load_all_props_action
+    load_all_props
+
+on late-init
+    trigger early-fs
+    trigger fs
+    trigger load_all_props_action
+    trigger boot
+
+on boot
+    ifup lo
+    hostname localhost
+    write /sys/class/backlight/rk28_bl/brightness 255
+    write /sys/class/android_usb/android0/enable 0
+    write /sys/class/android_usb/android0/idVendor 2207
+    write /sys/class/android_usb/android0/idProduct 0006
+    write /sys/class/android_usb/android0/functions adb
+    write /sys/class/android_usb/android0/iManufacturer ${ro.product.manufacturer}
+    write /sys/class/android_usb/android0/iProduct ${ro.product.model}
+    write /sys/class/android_usb/android0/iSerial ${ro.serialno}
+    write /sys/class/android_usb/android0/enable 1
+    class_start default
+
+on property:sys.powerctl=*
+    powerctl ${sys.powerctl}
+
+service ueventd /sbin/ueventd
+    critical
+    seclabel u:r:ueventd:s0
+
+# init starts these again if they ever stop.
+service frameos /system/bin/sh /os/run.sh
+    class default
+    seclabel u:r:recovery:s0
+
+service adbd /sbin/adbd --root_seclabel=u:r:su:s0
+    class default
+    socket adbd stream 660 system system
+    seclabel u:r:adbd:s0

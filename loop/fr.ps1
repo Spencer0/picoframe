@@ -2,19 +2,58 @@
 #   loop\fr.ps1 run os                           the home screen (add an app name to open that)
 #   loop\fr.ps1 run first-pixels\pixels.c 300    build, swap in, show the log
 #   loop\fr.ps1 log                              show the program's log
+#   loop\fr.ps1 sim                              the home screen in a window on this PC, no frame needed
 #   loop\fr.ps1 stock                            stop our program, start Android
-param([Parameter(Mandatory)][ValidateSet('run', 'log', 'stock')][string]$Do, [string]$Source,
+#   loop\fr.ps1 image                            build build\frameos.img from the last 'run os'
+#   loop\fr.ps1 check                            everything install does, except writing
+#   loop\fr.ps1 install                          WRITE it to the recovery slot, then start it
+#   loop\fr.ps1 uninstall                        WRITE the original recovery back
+param([Parameter(Mandatory)][ValidateSet('run', 'log', 'stock', 'sim', 'image', 'check', 'install', 'uninstall')][string]$Do, [string]$Source,
       [Parameter(ValueFromRemainingArguments)][string[]]$AppArgs)
 $adb = "$env:LOCALAPPDATA\Android\Sdk\platform-tools\adb.exe"
 $cc = "$env:LOCALAPPDATA\Android\Sdk\ndk\26.3.11579264\toolchains\llvm\prebuilt\windows-x86_64\bin\clang.exe"
 $root = Split-Path $PSScriptRoot
 $d = '/data/local/tmp/fr'
 
-if ("$(& $adb get-state)".Trim() -ne 'device') { 'Frame is not connected.'; exit 1 }
-if ($Do -eq 'log') { & $adb shell "cat $d/app.log"; exit 0 }
+if ($Do -eq 'sim') {
+    $clang = (Get-Command clang -ErrorAction SilentlyContinue).Source
+    if (-not $clang) { $clang = 'S:\LLVM\bin\clang.exe' }
+    $sim = "$root\build\sim"
+    New-Item -ItemType Directory -Force $sim | Out-Null
+    $exe = "$sim\sim.exe" # close a running simulator first: it locks this file
+    $src = @(Get-ChildItem "$root\os\core\*.c", "$root\os\core\*.S", "$root\os\plat\win.c" | ForEach-Object FullName)
+    & $clang -O2 -g -Wall -Wextra -D_CRT_SECURE_NO_WARNINGS "-I$root\os\core" -o $exe @src -luser32 -lgdi32 -lws2_32 -lpsapi `
+        -Xlinker /subsystem:windows -Xlinker /entry:mainCRTStartup
+    if ($LASTEXITCODE) { 'Build failed. If a simulator is open, close it first.'; exit 1 }
+    Start-Process $exe -ArgumentList "`"$sim`" $Source"
+    'The simulator is open. Press F in it to turn the frame over.'
+    exit 0
+}
 
+if ($Do -in 'image', 'check', 'install') {
+    & (Join-Path (Split-Path $cc) 'llvm-strip.exe') -o "$root\build\app-os.stripped" "$root\build\app-os"
+    if ($LASTEXITCODE) { 'Build the program first: loop\fr.ps1 run os'; exit 1 }
+    python -I "$root\tools-src\mkboot.py"
+    if ($LASTEXITCODE -or $Do -eq 'image') { exit $LASTEXITCODE }
+}
+
+
+if ("$(& $adb get-state)".Trim() -notin 'device', 'recovery') { 'Frame is not connected.'; exit 1 }
+if ($Do -eq 'log') { & $adb shell "cat $d/app.log"; exit 0 }
 & $adb shell "mkdir -p $d"
 & $adb push "$PSScriptRoot\start.sh" "$PSScriptRoot\stock.sh" "$d/" | Out-Null
+if ($Do -in 'check', 'install', 'uninstall') {
+    $img = if ($Do -eq 'uninstall') { "$root\firmware-backup\06-recovery.img" } else { "$root\build\frameos.img" }
+    $md5 = (Get-FileHash -Algorithm MD5 $img).Hash.ToLower()
+    & $adb push $img "$d/slot.img" | Out-Null
+    & $adb push "$PSScriptRoot\slot.sh" "$d/" | Out-Null
+    $say = & $adb shell "su 0 sh $d/slot.sh $(if ($Do -eq 'check') { 'check' } else { 'write' }) $md5"
+    $say
+    if ("$say" -notmatch 'SLOT OK') { 'Stopped. The frame was not restarted.'; exit 1 }
+    if ($Do -eq 'install') { 'Restarting into our OS.'; & $adb reboot recovery }
+    exit 0
+}
+if ($Do -eq 'stock' -and "$(& $adb shell 'getprop ro.frameos')".Trim() -eq '1') { & $adb reboot; 'Restarting into Frameo.'; exit 0 }
 if ($Do -eq 'stock') { & $adb shell "su 0 sh $d/stock.sh"; 'Android is starting.'; exit 0 }
 
 $t = Get-Date

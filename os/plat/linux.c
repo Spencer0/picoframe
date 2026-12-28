@@ -158,6 +158,21 @@ int plat_send(const char *line) {
     return 0;
 }
 
+// No clock chip, so remember the time across restarts. It runs slow by the time
+// spent switched off, until the bridge or Android corrects it.
+static void keep_time(uint64_t t) {
+    static uint64_t next;
+    if (t < next) return;
+    int64_t now = time(NULL), old = 0;
+    if (!next && plat_load("time", &old, sizeof old) && old > now) {
+        struct timeval v = {(time_t)old, 0};
+        if (!settimeofday(&v, NULL)) puts("clock set from the last known time");
+        now = old;
+    }
+    next = t + 60000000;
+    if (now > 1700000000) plat_save("time", &now, sizeof now);
+}
+
 static void net_line(char *s) {
     if (!strcmp(s, "OK")) {
         linked = 1;
@@ -224,6 +239,16 @@ static int ts, slot, finger = -1, raw_x, raw_y, began, moved, ended;
 static int tilt_fd, tilt_y, tilt_seen, tilt_sign = 1, flipped;
 
 static void read_tilt(uint64_t now) {
+    // Android normally switches the sensor on. If it stays silent, do it ourselves.
+    static uint64_t first;
+    static int asked;
+    if (!first) first = now;
+    if (!tilt_seen && !asked && now - first > 1000000) {
+        asked = 1;
+        int fd = open("/dev/mma8452_daemon", O_RDWR);
+        printf("starting the motion sensor: %s\n", fd < 0 || ioctl(fd, _IO('a', 3)) ? strerror(errno) : "ok");
+        if (fd >= 0) close(fd);
+    }
     struct input_event e[16];
     int n;
     while ((n = read(tilt_fd, e, sizeof e)) > 0)
@@ -280,6 +305,15 @@ static void read_touch(void) {
     }
 }
 
+// Byte offset of the page the panel is showing, or -1.
+static int live_page(uint32_t start) {
+    char info[2048];
+    read_file("/sys/class/graphics/fb0/disp_info", info, sizeof info);
+    char *p = strstr(info, "YRGB buffer addr:");
+    uint32_t off = p ? (uint32_t)strtoul(p + 17, NULL, 16) - start : 1;
+    return off % BYTES || off / BYTES > 2 ? -1 : (int)off;
+}
+
 int main(int argc, char **argv) {
     setvbuf(stdout, NULL, _IOLBF, 0);
     struct sigaction sa = {.sa_sigaction = on_crash, .sa_flags = SA_SIGINFO};
@@ -289,7 +323,7 @@ int main(int argc, char **argv) {
     struct fb_var_screeninfo v;
     struct fb_fix_screeninfo f;
     int fb = open("/dev/graphics/fb0", O_RDWR);
-    ts = open("/dev/input/event0", O_RDONLY | O_NONBLOCK);
+    ts = open_input("gsl3673");
     if (fb < 0 || ts < 0 || ioctl(fb, FBIOGET_VSCREENINFO, &v) || ioctl(fb, FBIOGET_FSCREENINFO, &f)) {
         perror("open");
         return 1;
@@ -298,16 +332,17 @@ int main(int argc, char **argv) {
         puts("unexpected framebuffer layout");
         return 1;
     }
-    char info[2048];
-    int fd = open("/sys/class/graphics/fb0/disp_info", O_RDONLY), n = read(fd, info, sizeof info - 1);
-    close(fd);
-    info[n > 0 ? n : 0] = 0;
-    char *p = strstr(info, "YRGB buffer addr:");
-    uint32_t off = p ? strtoul(p + 17, NULL, 16) - (uint32_t)f.smem_start : 1;
-    if (off % BYTES || off / BYTES > 2) {
-        puts("cannot tell which page is showing");
-        return 1;
+    // At power-on the panel still shows the maker's logo from other memory, so
+    // ask for our first page until it takes.
+    int off = live_page(f.smem_start);
+    for (int i = 0; off < 0 && i < 40; i++) {
+        v.yoffset = 0;
+        v.activate = FB_ACTIVATE_NOW;
+        if (ioctl(fb, FBIOPUT_VSCREENINFO, &v)) perror("set screen page");
+        usleep(50000);
+        off = live_page(f.smem_start);
     }
+    printf("screen page at %d\n", off);
     uint8_t *mem = mmap(NULL, 3 * BYTES, PROT_READ | PROT_WRITE, MAP_SHARED, fb, 0);
     gfx_px = malloc(BYTES);
     if (mem == MAP_FAILED || !gfx_px) return 1;
@@ -328,7 +363,7 @@ int main(int argc, char **argv) {
     for (int i = 0; i < APPS; i++)
         if (argc > 1 && !strcmp(argv[1], app_names[i])) which = i;
     app_start(which, now_us());
-    puts("running");
+    printf("running, %.1f s after power-on\n", now_us() / 1e6);
 
     uint64_t stat = now_us(), draw_sum = 0, draw_max = 0, copy_max = 0;
     int drawn = 0, loops = 0, late = 0;
@@ -336,6 +371,7 @@ int main(int argc, char **argv) {
         read_touch();
         read_tilt(now_us());
         net_poll();
+        keep_time(now_us());
         uint64_t t0 = now_us();
         int drew = app_draw(t0);
         uint64_t t1 = now_us();
@@ -345,7 +381,9 @@ int main(int argc, char **argv) {
         read(vs.fd, b, sizeof b);
         if (drew) {
             uint64_t c = now_us();
-            gfx_copy((uint32_t *)(mem + off), flipped);
+            if (off < 0) off = live_page(f.smem_start);
+            if (off >= 0) gfx_copy((uint32_t *)(mem + off), flipped);
+            else for (int i = 0; i < 3; i++) gfx_copy((uint32_t *)(mem + i * BYTES), flipped); // cannot tell: fill all three
             c = now_us() - c;
             if (c > copy_max) copy_max = c;
             t1 -= t0;
@@ -357,7 +395,7 @@ int main(int argc, char **argv) {
         if (want_shot) {
             want_shot = 0;
             int s = open(DIR_ "shot.raw", O_WRONLY | O_CREAT | O_TRUNC, 0644);
-            write(s, mem + off, BYTES); // what the panel shows
+            write(s, mem + (off < 0 ? 0 : off), BYTES); // what the panel shows
             close(s);
         }
         if (now_us() - stat > 10000000) {

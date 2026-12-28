@@ -1,0 +1,11 @@
+# Vendor firmware dumps: 1.4 GB, not ours to publish, may contain device IDs.
+firmware-backup/
+*.img
+
+# Build output and raw captures
+build/
+*.raw
+*.o
+
+# Local tool settings
+.claude/settings.local.json

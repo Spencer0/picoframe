@@ -1,0 +1,126 @@
+// First pixels: draws straight to fb0 and reads touch, with no Android framework.
+// Phase 1: moving colour bars, double buffered, to measure the real refresh rate.
+// Phase 2: paint with your finger. Exits by itself after argv[1] seconds.
+#include <errno.h>
+#include <fcntl.h>
+#include <poll.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <time.h>
+#include <unistd.h>
+#include <sys/ioctl.h>
+#include <sys/mman.h>
+#include <linux/fb.h>
+#include <linux/input.h>
+
+static uint64_t now_us(void) {
+    struct timespec t;
+    clock_gettime(CLOCK_MONOTONIC, &t);
+    return (uint64_t)t.tv_sec * 1000000u + t.tv_nsec / 1000;
+}
+
+static uint8_t *mem;
+static struct fb_var_screeninfo v;
+static struct fb_fix_screeninfo f;
+
+static uint32_t rgb(int r, int g, int b) {
+    uint32_t a = v.transp.length ? 0xffu << v.transp.offset : 0;
+    return a | (uint32_t)r << v.red.offset | (uint32_t)g << v.green.offset | (uint32_t)b << v.blue.offset;
+}
+
+static void rect(int page, int x, int y, int w, int h, uint32_t c) {
+    int x1 = x + w, y1 = y + h;
+    if (x < 0) x = 0;
+    if (y < 0) y = 0;
+    if (x1 > (int)v.xres) x1 = v.xres;
+    if (y1 > (int)v.yres) y1 = v.yres;
+    for (int j = y; j < y1; j++) {
+        uint32_t *p = (uint32_t *)(mem + (size_t)(page * v.yres + j) * f.line_length);
+        for (int i = x; i < x1; i++) p[i] = c;
+    }
+}
+
+static int show(int fb, int page) {
+    v.xoffset = 0;
+    v.yoffset = page * v.yres;
+    v.activate = FB_ACTIVATE_VBL;
+    return ioctl(fb, FBIOPAN_DISPLAY, &v);
+}
+
+int main(int argc, char **argv) {
+    int secs = argc > 1 ? atoi(argv[1]) : 30;
+    alarm(secs + 5); // hard stop, even if the loop below hangs
+    setvbuf(stdout, NULL, _IOLBF, 0);
+
+    int fb = open("/dev/graphics/fb0", O_RDWR);
+    int ts = open("/dev/input/event0", O_RDONLY | O_NONBLOCK);
+    if (fb < 0 || ts < 0 || ioctl(fb, FBIOGET_VSCREENINFO, &v) || ioctl(fb, FBIOGET_FSCREENINFO, &f)) {
+        perror("open");
+        return 1;
+    }
+    printf("fb %ux%u virt %u bpp %u stride %u len %u R@%u G@%u B@%u A@%u/%u\n", v.xres, v.yres,
+           v.yres_virtual, v.bits_per_pixel, f.line_length, f.smem_len, v.red.offset, v.green.offset,
+           v.blue.offset, v.transp.offset, v.transp.length);
+
+    struct input_absinfo ax = {0}, ay = {0};
+    ioctl(ts, EVIOCGABS(ABS_MT_POSITION_X), &ax);
+    ioctl(ts, EVIOCGABS(ABS_MT_POSITION_Y), &ay);
+    printf("touch range x %d..%d y %d..%d\n", ax.minimum, ax.maximum, ay.minimum, ay.maximum);
+
+    size_t need = (size_t)f.line_length * v.yres * 2;
+    if (v.bits_per_pixel != 32 || v.yres_virtual < v.yres * 2 || f.smem_len < need) {
+        printf("unexpected framebuffer layout, stopping\n");
+        return 1;
+    }
+    mem = mmap(NULL, need, PROT_READ | PROT_WRITE, MAP_SHARED, fb, 0);
+    if (mem == MAP_FAILED) {
+        perror("mmap");
+        return 1;
+    }
+    if (ioctl(fb, FBIOBLANK, FB_BLANK_UNBLANK)) printf("unblank: %s\n", strerror(errno));
+
+    uint32_t bars[8] = {rgb(255, 255, 255), rgb(255, 255, 0), rgb(0, 255, 255), rgb(0, 255, 0),
+                        rgb(255, 0, 255),   rgb(255, 0, 0),   rgb(0, 0, 255),   rgb(20, 20, 20)};
+    uint64_t t0 = now_us(), draw = 0;
+    int frames = 0, pan_err = 0;
+    while (now_us() - t0 < 5000000) {
+        int page = frames & 1;
+        uint64_t a = now_us();
+        for (int i = 0; i < 8; i++) rect(page, 0, i * 160, 800, 160, bars[i]);
+        rect(page, 0, (frames * 8) % 1280, 800, 24, rgb(255, 128, 0));
+        draw += now_us() - a;
+        if (show(fb, page)) pan_err = errno;
+        frames++;
+    }
+    double el = (now_us() - t0) / 1e6;
+    printf("bars: %d frames in %.2fs = %.1f fps, full redraw %.1f ms avg, pan error: %s\n", frames, el,
+           frames / el, draw / 1000.0 / frames, pan_err ? strerror(pan_err) : "none");
+
+    // Corner markers show orientation: white = (0,0), red = +x, green = +y.
+    rect(0, 0, 0, v.xres, v.yres, rgb(16, 16, 40));
+    rect(0, 0, 0, 100, 100, rgb(255, 255, 255));
+    rect(0, 700, 0, 100, 100, rgb(255, 0, 0));
+    rect(0, 0, 1180, 100, 100, rgb(0, 255, 0));
+    show(fb, 0);
+    printf("paint phase\n");
+
+    int x = -1, y = -1, touches = 0;
+    struct input_event e;
+    struct pollfd p = {ts, POLLIN, 0};
+    while (now_us() - t0 < (uint64_t)secs * 1000000u) {
+        if (poll(&p, 1, 200) <= 0) continue;
+        while (read(ts, &e, sizeof e) == sizeof e) {
+            if (e.type == EV_ABS && e.code == ABS_MT_POSITION_X) x = e.value;
+            if (e.type == EV_ABS && e.code == ABS_MT_POSITION_Y) y = e.value;
+            if (e.type == EV_SYN && e.code == SYN_REPORT && x >= 0 && y >= 0) {
+                rect(0, x - 8, y - 8, 16, 16, bars[(touches / 40) % 7]);
+                if (touches++ % 20 == 0) printf("touch %d %d\n", x, y);
+            }
+        }
+        show(fb, 0);
+    }
+    printf("done, %d touch points\n", touches);
+    return 0;
+}

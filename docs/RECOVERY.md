@@ -1,58 +1,63 @@
 # Getting the frame back to stock
 
-Status on 2026-12-28: **the way in is proven, the restore is not.**
+Status on 2026-12-28: **reading and restarting are proven, restoring is not.**
 Do not write to any partition until every box below is ticked.
 
 - [x] Full firmware backup, every piece matching the frame
-- [x] The frame enters USB loader mode, and the PC sees it
-- [ ] Frame returns to Android after a power cycle from loader mode
-- [ ] PC can *read* a partition in loader mode, and it matches the backup
+- [x] The frame enters USB recovery mode, and the PC sees it
+- [x] PC can read firmware in that mode, and it matches the backup
+- [x] PC can restart the frame back into Android from that mode
 - [ ] PC can *write* a partition's own backup back to it (start with `misc`, which is blank)
 - [ ] Maskrom mode reached (the fallback if the bootloader itself is damaged)
 
+## Everyday use
+
+| Do this | Command |
+|---|---|
+| Enter recovery mode from Android | `adb reboot loader` |
+| Check the connection | `python tools-src/rkread.py ready` |
+| Compare samples of every piece with the backup | `python tools-src/rkread.py check` |
+| Compare one whole piece | `python tools-src/rkread.py full 05-boot` |
+| Restart into Android | `python tools-src/rkread.py restart` |
+
+If restarting from the PC fails, unplug USB and power, wait ten seconds, then
+reconnect power and USB. Do not press Reset: what it does is untested.
+
 ## What we tested
 
-`adb reboot loader` from running Android. About 3 seconds later Windows saw:
+- The frame shows up as `2207:310D` about 3 seconds after `adb reboot loader`
+  (`2207:0006` in Android). It reports its chip as `312A`.
+- `01-uboot`, `04-kernel`, `05-boot` and `06-recovery` were read back in full
+  and match the backup exactly. For the other partitions we compared 32 KB at
+  the start, middle and end.
+- Only the first sectors of `cache` and `metadata` differ. Expected: Android
+  mounts both read-write.
+- Reads past 32 MB work, up to the end of `radical_update`.
+- Restarting from the PC works; adb was back 14 seconds later.
 
-    USB\VID_2207&PID_310D&REV_0100    (problem: CM_PROB_FAILED_INSTALL, no driver)
+All of this relies on a working bootloader. If `uboot` or the loader area before
+it is damaged, only maskrom mode could help, and we have not reached that yet.
+**So never write to those two areas.**
 
-`2207` is Rockchip. In Android the same frame is `2207:0006`. It stayed in this
-mode for at least 60 seconds. No write commands were sent.
+## Tools
 
-What this does not show: that the PC can read or write anything in this mode.
-Windows needs a driver and we need a Rockchip tool first. We also have not
-confirmed whether the mode is "loader" or "maskrom"; the tool reports that.
+- **Driver:** WinUSB for `2207:310D`, installed with Zadig 2.9. Normal adb is unaffected.
+- **`tools-src/rkread.py`:** ours, read-only. It has no write or erase code.
+- **xrock 1.1.2** (`tools/`, not in git): `ready` and `version` work. **Do not run
+  `capability`**: this bootloader rejects it and every later xrock command fails.
+  `rkread.py` clears that state. xrock can write, so `flash read` and
+  `flash write` with it are untested here.
 
-## Leaving loader mode
-
-Unplug USB and the power plug, wait ten seconds, reconnect power, then USB.
-Do not press the Reset button: what it does is untested.
-
-## What is needed for the next step
-
-| Item | Source | Size |
-|---|---|---|
-| `xrock-windows-v1.1.2.7z` | github.com/xboot/xrock, release v1.1.2 | 5.9 MB |
-| `zadig-2.9.exe` (installs the WinUSB driver for `2207:310D`) | github.com/pbatard/libwdi, release v1.5.1 | 5.3 MB |
-
-xrock's README covers RK3128, a close relative, but does not name RK3126, so
-support is unconfirmed. It also warns that some bootloaders only allow reading
-the first 32 MB in this mode. Beyond that limit they return `0xCC` filler, so
-always compare a read with the backup.
-
-Safe commands: `ready`, `version`, `capability`, `flash`, `flash read`, `reset`.
-**Never run** `upgrade`, `flash erase`, `flash write`, `sn <string>` or
-`vs write` without deciding to first: they change the frame.
-
-Never insert a Rockchip "upgrade" SD card. It can rewrite the frame by itself.
+Never run xrock's `upgrade`, `flash erase`, `flash write`, `sn <string>` or
+`vs write` without deciding to first. Never insert a Rockchip "upgrade" SD card:
+it can rewrite the frame by itself.
 
 ## Partition map
 
-From the kernel command line, in 512-byte sectors. The parameter block sits at
-physical sector 0x2000 in our backup, and 8 MB precede partition 1, so the
-**physical sector should be the offset below plus 0x2000** (uboot: 0x4000).
-Tools differ on which numbering they use. Confirm with
-`/sys/block/mmcblk0/mmcblk0pN/start` and a matching read before any write.
+From the kernel command line, in 512-byte sectors. **Recovery mode uses the
+offsets below as they are** (tested by reading). On the frame's own disk
+(`/dev/block/mmcblk0`) add 0x2000. Recovery-mode sector 0 is therefore the
+partition table, and the first 4 MB of the disk was not read this way.
 
 | # | Name | Offset | Size |
 |---|---|---|---|

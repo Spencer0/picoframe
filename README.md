@@ -12,6 +12,8 @@ then move the same code to bare metal.
 - `docs/RECOVERY.md`: how to get back to stock, and what is still untested.
   **Read it before writing to any partition.**
 - `first-pixels/`: pauses Android, draws to the screen, reads touch. No flashing.
+- `tools-src/rkread.py`: read-only client for the USB recovery mode.
+- `CUSTOM_OS_PLAN.md`: the full plan. Written before testing; the README and docs win where they differ.
 - `firmware-backup/`: stock firmware. Not in git.
 
 ## Run first pixels

@@ -2,9 +2,10 @@
 #include "gfx.h"
 #include "plat.h"
 
-enum { CARD = 420, TOP = 250, GAP = 64, N = 2, X0 = (W - N * CARD - (N - 1) * GAP) / 2 };
+enum { CW = 380, CH = 268, TOP = 216, GAP = 24, N = 5, X0 = (W - 3 * CW - 2 * GAP) / 2 };
 static const struct { int app; const char *name; uint32_t color; } cards[N] = {
-    {CLOCK, "Clock", 0x3d5afe}, {G2048, "2048", 0xf2a33a}};
+    {CLOCK, "Clock", 0x3d5afe}, {WEATHER, "Weather", 0x1f9bd6}, {G2048, "2048", 0xf2a33a},
+    {MONITOR, "System", 0x1fa37a}, {CODE, "Code", 0x8a4fd8}};
 static int pressed = -1, shown_minute;
 
 static const char *const days[] = {"Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"};
@@ -23,9 +24,12 @@ void date_text(const Clock *c, char *out) {
     put_num(out, c->mday, 1);
 }
 
+static int card_x(int i) { return X0 + (i % 3) * (CW + GAP); }
+static int card_y(int i) { return TOP + (i / 3) * (CH + GAP); }
+
 static int card_at(int x, int y) {
     for (int i = 0; i < N; i++)
-        if (hits(x, y, X0 + i * (CARD + GAP), TOP, CARD, CARD)) return i;
+        if (hits(x, y, card_x(i), card_y(i), CW, CH)) return i;
     return -1;
 }
 
@@ -47,24 +51,30 @@ static void touch(int type, int x, int y, uint64_t now) {
     if (pressed != was) shown_minute = -1;
 }
 
-static void icon_clock(int cx, int cy) {
-    gfx_round(cx - 105, cy - 105, 210, 210, 105, 0xffffff, 255);
-    for (int i = 0; i < 4; i++) {
-        static const int8_t d[4][2] = {{0, -1}, {1, 0}, {0, 1}, {-1, 0}};
-        gfx_line(cx + d[i][0] * 82, cy + d[i][1] * 82, cx + d[i][0] * 90, cy + d[i][1] * 90, 9, 0x9fb0ff, 255);
-    }
-    gfx_line(cx, cy, cx - 34, cy - 30, 13, 0x1d2a6b, 255);
-    gfx_line(cx, cy, cx + 38, cy - 56, 9, 0x1d2a6b, 255);
-    gfx_round(cx - 10, cy - 10, 20, 20, 10, 0x3d5afe, 255);
-}
-
-static void icon_2048(int cx, int cy) {
-    static const char *const t[4] = {"2", "0", "4", "8"};
-    static const uint32_t c[4] = {0xfff4dc, 0xffd98a, 0xff8f4a, 0xe8503a};
-    for (int i = 0; i < 4; i++) {
-        int x = cx - 107 + (i & 1) * 111, y = cy - 107 + (i >> 1) * 111;
-        gfx_round(x, y, 103, 103, 20, c[i], 255);
-        gfx_text(F_TILE_S, x + 51, y + 51 + gfx_cap(F_TILE_S) / 2, CENTER, t[i], i < 2 ? 0x6a4a1c : 0xffffff, 255);
+static void icon(int app, int cx, int cy) {
+    if (app == CLOCK) {
+        gfx_round(cx - 68, cy - 68, 136, 136, 68, 0xffffff, 255);
+        gfx_line(cx, cy, cx - 22, cy - 19, 10, 0x1d2a6b, 255);
+        gfx_line(cx, cy, cx + 25, cy - 36, 7, 0x1d2a6b, 255);
+        gfx_round(cx - 7, cy - 7, 14, 14, 7, 0x3d5afe, 255);
+    } else if (app == WEATHER) {
+        weather_icon(cx, cy, 0.95f, 2, 1);
+    } else if (app == G2048) {
+        static const char *const t[4] = {"2", "0", "4", "8"};
+        static const uint32_t c[4] = {0xfff4dc, 0xffd98a, 0xff8f4a, 0xe8503a};
+        for (int i = 0; i < 4; i++) {
+            int x = cx - 70 + (i & 1) * 72, y = cy - 70 + (i >> 1) * 72;
+            gfx_round(x, y, 68, 68, 14, c[i], 255);
+            gfx_text(F_UI, x + 34, y + 34 + gfx_cap(F_UI) / 2, CENTER, t[i], i < 2 ? 0x6a4a1c : 0xffffff, 255);
+        }
+    } else if (app == MONITOR) {
+        static const uint8_t h[5] = {44, 78, 60, 112, 92};
+        for (int i = 0; i < 5; i++) gfx_round(cx - 72 + i * 30, cy + 62 - h[i], 22, h[i], 8, 0xffffff, i == 3 ? 255 : 190);
+    } else {
+        gfx_round(cx - 88, cy - 62, 176, 124, 20, 0x1c1230, 255);
+        gfx_line(cx - 58, cy - 26, cx - 32, cy, 9, 0xffffff, 255);
+        gfx_line(cx - 32, cy, cx - 58, cy + 26, 9, 0xffffff, 255);
+        gfx_line(cx - 10, cy + 28, cx + 36, cy + 28, 9, 0xd9b8ff, 255);
     }
 }
 
@@ -82,15 +92,14 @@ static int draw(uint64_t now, int force) {
     char s[40], *p = put_num(s, (c.hour + 11) % 12 + 1, 1);
     *p++ = ':';
     put_num(p, c.min, 2);
-    gfx_text(F_TITLE, X0, 160, LEFT, s, 0xffffff, 255);
+    gfx_text(F_TITLE, X0, 146, LEFT, s, 0xffffff, 255);
     date_text(&c, s);
-    gfx_text(F_DATE, W - X0, 160, RIGHT, s, 0xffffff, 220);
+    gfx_text(F_DATE, W - X0, 146, RIGHT, s, 0xffffff, 220);
     for (int i = 0; i < N; i++) {
-        int x = X0 + i * (CARD + GAP), in = i == pressed ? 10 : 0;
-        gfx_round(x + in, TOP + in, CARD - 2 * in, CARD - 2 * in, 52, cards[i].color, i == pressed ? 215 : 255);
-        if (i) icon_2048(x + CARD / 2, TOP + 172);
-        else icon_clock(x + CARD / 2, TOP + 172);
-        gfx_text(F_DATE, x + CARD / 2, TOP + 372, CENTER, cards[i].name, 0xffffff, 255);
+        int x = card_x(i), y = card_y(i), in = i == pressed ? 8 : 0;
+        gfx_round(x + in, y + in, CW - 2 * in, CH - 2 * in, 44, cards[i].color, i == pressed ? 215 : 255);
+        icon(cards[i].app, x + CW / 2, y + 102);
+        gfx_text(F_DATE, x + CW / 2, y + 238, CENTER, cards[i].name, 0xffffff, 255);
     }
     return 1;
 }

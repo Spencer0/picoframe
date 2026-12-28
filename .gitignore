@@ -12,3 +12,8 @@ build/
 
 # Downloaded third-party tools
 tools/
+
+# The agent's own files, and where you live
+workspace/
+bridge/config.json
+__pycache__/

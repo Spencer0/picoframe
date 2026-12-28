@@ -1,7 +1,8 @@
 #include "app.h"
 #include "gfx.h"
 
-static const App *const apps[] = {&home_app, &clock_app, &g2048_app};
+static const App *const apps[] = {&home_app, &clock_app, &g2048_app, &weather_app, &monitor_app, &code_app};
+const char *const app_names[APPS] = {"home", "clock", "2048", "weather", "monitor", "code"};
 static int cur, next = -1, force, home_down;
 
 int hits(int x, int y, int rx, int ry, int rw, int rh) { return x >= rx && x < rx + rw && y >= ry && y < ry + rh; }
@@ -37,6 +38,11 @@ void draw_home_button(int a, int pressed) {
     gfx_line(54, 66, 54, 86, 6, 0xffffff, a);
     gfx_line(82, 66, 82, 86, 6, 0xffffff, a);
     gfx_line(54, 86, 82, 86, 6, 0xffffff, a);
+}
+
+void app_line(const char *s) {
+    if (s[0] == 'W' && s[1] == 'X' && s[2] == ' ') weather_line(s + 3);
+    if (s[0] == 'A') code_line(s + 1);
 }
 
 void app_switch(int which) { next = which; }

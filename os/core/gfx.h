@@ -14,6 +14,7 @@ void gfx_gradient(uint32_t top, uint32_t bottom); // whole screen, dithered
 void gfx_fill(int x, int y, int w, int h, uint32_t c, int a);
 void gfx_round(int x, int y, int w, int h, int r, uint32_t c, int a);
 void gfx_line(float x0, float y0, float x1, float y1, float width, uint32_t c, int a);
+void gfx_crescent(float cx, float cy, float r, uint32_t c, int a);
 int gfx_text(int font, int x, int baseline, int align, const char *s, uint32_t c, int a);
 int gfx_text_w(int font, const char *s);
 int gfx_cap(int font); // height of a digit, for centring text vertically

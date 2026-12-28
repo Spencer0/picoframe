@@ -96,6 +96,17 @@ void gfx_line(float x0, float y0, float x1, float y1, float width, uint32_t c, i
         }
 }
 
+void gfx_crescent(float cx, float cy, float r, uint32_t c, int a) {
+    for (int x = (int)(cx - r - 1); x < cx + r + 1; x++)
+        for (int y = (int)(cy - r - 1); y < cy + r + 1; y++) {
+            float px = x + 0.5f - cx, py = y + 0.5f - cy, qx = px - r * 0.45f, qy = py + r * 0.3f;
+            float in = r - root(px * px + py * py) + 0.5f, cut = r * 0.85f - root(qx * qx + qy * qy) + 0.5f;
+            in = in > 1 ? 1 : in;
+            cut = cut < 0 ? 0 : cut > 1 ? 1 : cut;
+            dot(x, y, c, in * (1 - cut), a);
+        }
+}
+
 static const Glyph *glyph(const Font *f, char ch) {
     unsigned u = (unsigned char)ch;
     return u < f->lo || u > f->hi ? 0 : &glyphs[f->first + u - f->lo];

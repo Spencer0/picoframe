@@ -1,5 +1,5 @@
 # The edit-run loop. Android is paused on the first run and stays paused.
-#   loop\fr.ps1 run os                           the home screen (add clock or 2048 to open that)
+#   loop\fr.ps1 run os                           the home screen (add an app name to open that)
 #   loop\fr.ps1 run first-pixels\pixels.c 300    build, swap in, show the log
 #   loop\fr.ps1 log                              show the program's log
 #   loop\fr.ps1 stock                            stop our program, start Android

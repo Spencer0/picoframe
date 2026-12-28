@@ -13,6 +13,11 @@
 #include <unistd.h>
 #include <linux/fb.h>
 #include <linux/input.h>
+#include <netinet/in.h>
+#include <sys/resource.h>
+#include <sys/socket.h>
+#include <sys/statvfs.h>
+#include <sys/time.h>
 #include <sys/ioctl.h>
 #include <sys/mman.h>
 #include <sys/syscall.h>
@@ -73,6 +78,129 @@ void plat_save(const char *name, const void *buf, int len) {
     close(fd);
     // Not rename(): the static libc uses renameat2, which this 3.10 kernel lacks.
     if (!ok || syscall(SYS_renameat, AT_FDCWD, tmp, AT_FDCWD, path)) printf("save %s failed: %s\n", name, strerror(errno));
+}
+
+static int read_file(const char *path, char *buf, int size) {
+    int fd = open(path, O_RDONLY), n = fd < 0 ? -1 : read(fd, buf, size - 1);
+    if (fd >= 0) close(fd);
+    buf[n > 0 ? n : 0] = 0;
+    return n;
+}
+
+static int meminfo(const char *s, const char *name) {
+    const char *p = strstr(s, name);
+    return p ? atoi(p + strlen(name)) : 0;
+}
+
+void plat_stats(Stats *s) {
+    static unsigned long long busy0[5], all0[5];
+    static uint64_t self0, t0;
+    static char b[8192];
+    memset(s, 0, sizeof *s);
+    for (int i = 0; i < 5; i++) s->cpu[i] = -1;
+    read_file("/proc/stat", b, sizeof b);
+    for (char *p = b; p && !strncmp(p, "cpu", 3); p = strchr(p, '\n'), p = p ? p + 1 : p) {
+        int i = p[3] == ' ' ? 0 : atoi(p + 3) + 1;
+        unsigned long long v[8] = {0}, all = 0;
+        sscanf(p + (i ? 4 : 3), "%llu %llu %llu %llu %llu %llu %llu %llu", v, v + 1, v + 2, v + 3, v + 4, v + 5, v + 6, v + 7);
+        for (int k = 0; k < 8; k++) all += v[k];
+        if (i < 0 || i > 4) continue;
+        unsigned long long busy = all - v[3] - v[4]; // not idle and not waiting for storage
+        s->cpu[i] = all > all0[i] && busy >= busy0[i] ? (int)((busy - busy0[i]) * 100 / (all - all0[i])) : 0;
+        if (s->cpu[i] > 100) s->cpu[i] = 100;
+        busy0[i] = busy, all0[i] = all;
+    }
+    read_file("/proc/meminfo", b, sizeof b);
+    s->mem_total = meminfo(b, "MemTotal:");
+    s->mem_used = s->mem_total - meminfo(b, "MemFree:") - meminfo(b, "Buffers:") - meminfo(b, "\nCached:");
+    read_file("/proc/self/statm", b, sizeof b);
+    int pages = 0;
+    sscanf(b, "%*d %d", &pages);
+    s->self_mem = pages * 4;
+    read_file("/sys/devices/system/cpu/cpu0/cpufreq/scaling_cur_freq", b, sizeof b);
+    s->mhz = atoi(b) / 1000;
+    read_file("/proc/uptime", b, sizeof b);
+    s->uptime = atoi(b);
+    struct statvfs v;
+    if (!statvfs("/data", &v)) {
+        s->disk_total = (int)((uint64_t)v.f_blocks * v.f_frsize >> 20);
+        s->disk_free = (int)((uint64_t)v.f_bavail * v.f_frsize >> 20);
+    }
+    struct rusage r;
+    getrusage(RUSAGE_SELF, &r);
+    uint64_t self = (r.ru_utime.tv_sec + r.ru_stime.tv_sec) * 1000000ull + r.ru_utime.tv_usec + r.ru_stime.tv_usec;
+    uint64_t t = now_us();
+    if (t0 && t > t0) s->self_cpu = (int)((self - self0) * 1000 / (t - t0));
+    self0 = self, t0 = t;
+}
+
+// The PC bridge, reached through "adb reverse" on this port. Never blocks. adb
+// accepts connections even with no bridge running, so only its "OK" counts.
+static int net = -1, linked, net_len;
+static char net_buf[8192];
+static uint64_t net_next;
+
+static void net_close(void) {
+    if (linked) puts("bridge disconnected");
+    close(net);
+    net = -1;
+    linked = net_len = 0;
+}
+
+int plat_link(void) { return linked; }
+
+int plat_send(const char *line) {
+    char b[1200];
+    int n = snprintf(b, sizeof b, "%s\n", line);
+    if (!linked || n >= (int)sizeof b) return 0;
+    if (send(net, b, n, MSG_NOSIGNAL) == n) return 1;
+    net_close();
+    return 0;
+}
+
+static void net_line(char *s) {
+    if (!strcmp(s, "OK")) {
+        linked = 1;
+        puts("bridge connected");
+    } else if (!strncmp(s, "TM ", 3)) {
+        // Without Android nothing else sets the clock.
+        struct timeval t = {atol(s + 3), 0};
+        long off = t.tv_sec - time(NULL);
+        if (t.tv_sec > 1700000000 && (off > 2 || off < -2) && !settimeofday(&t, NULL)) printf("clock moved by %ld s\n", off);
+    } else app_line(s);
+}
+
+static void net_poll(void) {
+    uint64_t t = now_us();
+    if (net < 0) {
+        char key[80];
+        if (t < net_next) return;
+        net_next = t + 2000000;
+        if (read_file(DIR_ "bridge.key", key, sizeof key) <= 0) return;
+        key[strcspn(key, "\r\n")] = 0;
+        struct sockaddr_in a = {.sin_family = AF_INET, .sin_port = htons(7777), .sin_addr.s_addr = htonl(INADDR_LOOPBACK)};
+        net = socket(AF_INET, SOCK_STREAM, 0);
+        if (net < 0) return;
+        char hello[100];
+        int n = snprintf(hello, sizeof hello, "KEY %s\n", key);
+        // Connecting to this same machine answers at once, so it may block here.
+        if (connect(net, (struct sockaddr *)&a, sizeof a) || send(net, hello, n, MSG_NOSIGNAL) != n) return net_close();
+        fcntl(net, F_SETFL, O_NONBLOCK);
+    }
+    int n = recv(net, net_buf + net_len, sizeof net_buf - 1 - net_len, 0);
+    if (n == 0 || (n < 0 && errno != EAGAIN && errno != EINTR)) return net_close();
+    if (n < 0) return;
+    net_len += n;
+    net_buf[net_len] = 0;
+    char *s = net_buf, *e;
+    while ((e = strchr(s, '\n'))) {
+        *e = 0;
+        net_line(s);
+        s = e + 1;
+    }
+    net_len -= s - net_buf;
+    memmove(net_buf, s, net_len);
+    if (net_len == sizeof net_buf - 1) net_len = 0; // a line that long is not ours
 }
 
 static void on_crash(int sig, siginfo_t *si, void *uc) {
@@ -161,7 +289,9 @@ int main(int argc, char **argv) {
     struct input_absinfo a = {0};
     if (!ioctl(ts, EVIOCGABS(ABS_MT_SLOT), &a)) slot = a.value;
 
-    int which = argc > 1 && !strcmp(argv[1], "clock") ? CLOCK : argc > 1 && !strcmp(argv[1], "2048") ? G2048 : HOME;
+    int which = HOME;
+    for (int i = 0; i < APPS; i++)
+        if (argc > 1 && !strcmp(argv[1], app_names[i])) which = i;
     app_start(which, now_us());
     puts("running");
 
@@ -169,6 +299,7 @@ int main(int argc, char **argv) {
     int drawn = 0, loops = 0, late = 0;
     for (;;) {
         read_touch();
+        net_poll();
         uint64_t t0 = now_us();
         int drew = app_draw(t0);
         uint64_t t1 = now_us();

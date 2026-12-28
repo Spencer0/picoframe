@@ -8,7 +8,7 @@
 #include "../core/plat.h"
 
 static Clock fake = {2026, 11, 28, 1, 14, 8, 37, 900};
-static struct { char name[16]; char data[256]; int len; } files[8];
+static struct { char name[16]; char data[512]; int len; } files[8];
 static int fails, checks;
 
 void plat_clock(Clock *c) { *c = fake; }
@@ -25,7 +25,22 @@ void plat_save(const char *name, const void *buf, int len) {
     memcpy(files[i].data, buf, files[i].len = len);
 }
 
+static int link_up;
+static char sent[600];
+int plat_link(void) { return link_up; }
+int plat_send(const char *line) {
+    if (link_up) snprintf(sent, sizeof sent, "%s", line);
+    return link_up;
+}
+void plat_stats(Stats *s) {
+    static int n;
+    n++;
+    *s = (Stats){{20 + n * 7 % 60, 10 + n % 50, 90, 0, -1}, 1020000, 400000 + n * 3000, 9400, 5000, 3300, 1008, 9000 + n, 21};
+}
+
 #define CHECK(x) (checks++, (x) ? 0 : (fails++, printf("FAILED line %d: %s\n", __LINE__, #x)))
+
+#define TAP(x, y) (app_touch(DOWN, x, y, now), app_touch(UP, x, y, now))
 
 static void shot(const char *dir, const char *name) {
     char path[300];
@@ -137,6 +152,95 @@ int main(int argc, char **argv) {
     app_touch(DOWN, 200, 690, now), app_touch(UP, 200, 690, now);
     plat_load("2048", &g, sizeof g);
     CHECK(g.score == 0 && g.best >= old.score);
+
+    // Every card opens its own app, and the corner always leads home.
+    static const int cx[5] = {236, 640, 1044, 236, 640}, cy[5] = {350, 350, 350, 640, 640};
+    static const char *const names[5] = {"card_clock", "card_weather", "card_2048", "card_system", "card_code"};
+    uint32_t *pic[6];
+    app_start(HOME, now);
+    app_draw(now);
+    for (int i = 0; i < 6; i++) {
+        if (i < 5) TAP(cx[i], cy[i]);
+        app_draw(now);
+        memcpy(pic[i] = malloc(W * H * 4), gfx_px, W * H * 4);
+        if (i < 5) shot(dir, names[i]);
+        for (int k = 0; k < i; k++) CHECK(memcmp(pic[i], pic[k], W * H * 4));
+        if (i < 5) TAP(60, 60);
+        app_draw(now);
+    }
+
+    // Weather: a damaged line must not replace good data.
+    link_up = 1;
+    app_start(WEATHER, now);
+    char wx[900], *p = wx + sprintf(wx, "WX 1798496100 70 64 24 6 2 1");
+    static const int codes[12] = {2, 1, 0, 0, 3, 45, 51, 61, 71, 80, 95, 0};
+    for (int i = 0; i < 12; i++) p += sprintf(p, " %d %d %d %d", (14 + i) % 24, 70 - i * 7, codes[i], i < 4);
+    for (int i = 0; i < 6; i++) p += sprintf(p, " %d %d %d %d 10", (1 + i) % 7, 72 - i, 51 - i * 11, codes[i * 2]);
+    strcpy(p, " Los Angeles");
+    app_line(wx);
+    CHECK(app_draw(now) == 1);
+    shot(dir, "weather");
+    app_line("WX 1 2 3");
+    app_line("WX");
+    CHECK(app_draw(now) == 0);
+    TAP(400, 300); // Celsius
+    CHECK(app_draw(now) == 1);
+    shot(dir, "weather_c");
+    app_line(wx); // new weather keeps the chosen unit
+    app_draw(now);
+    memcpy(pic[0], gfx_px, W * H * 4);
+    TAP(400, 300);
+    app_draw(now);
+    CHECK(memcmp(pic[0], gfx_px, W * H * 4));
+
+    app_start(MONITOR, now);
+    for (int i = 0; i < 90; i++) app_draw(now += 500000);
+    CHECK(app_draw(now + 1000) == 0);
+    shot(dir, "system");
+
+    // Code: type with the keyboard, send, read the reply, stop, start over.
+    app_start(CODE, now);
+    app_draw(now);
+    shot(dir, "code");
+    TAP(600, 740); // text box
+    app_draw(now);
+    TAP(704, 485), TAP(192 + 64, 575); // y, s
+    TAP(620, 755), TAP(90, 665), TAP(64, 485); // space, shift, Q
+    app_draw(now);
+    shot(dir, "code_keys");
+    TAP(1180, 755);
+    CHECK(!strcmp(sent, "ASK ys Q"));
+    TAP(600, 740), TAP(64, 485), TAP(1180, 755); // busy: must not send
+    CHECK(!strcmp(sent, "ASK ys Q"));
+    TAP(1035, 755);
+    app_line("AB Writing");
+    app_line("AK Write game.html");
+    char big[2100] = "AT ";
+    memset(big + 3, 'x', 2000);
+    app_line(big);
+    app_line("AT I made game.html, a small page where you catch falling stars. Open it in a browser on your PC to play, and tell me what to change.");
+    app_line("AT");
+    app_draw(now);
+    shot(dir, "code_reply");
+    TAP(1160, 60);
+    CHECK(!strcmp(sent, "STOP"));
+    app_line("AE Stopped.");
+    app_line("AI Ready");
+    for (int i = 0; i < 900; i++) app_line("AT line"); // more than it can hold
+    app_touch(DOWN, 600, 300, now), app_touch(MOVE, 600, 30000, now), app_touch(UP, 600, 30000, now);
+    app_draw(now);
+    app_touch(DOWN, 600, 300, now), app_touch(MOVE, 600, -30000, now), app_touch(UP, 600, -30000, now);
+    app_draw(now);
+    TAP(1160, 60);
+    CHECK(!strcmp(sent, "NEW"));
+    TAP(600, 740);
+    for (int i = 0; i < 600; i++) TAP(64, 485); // longer than the box allows
+    sent[0] = 0;
+    TAP(1180, 755);
+    CHECK(strlen(sent) > 300 && strlen(sent) < 500);
+    link_up = 0;
+    app_draw(now);
+    shot(dir, "code_lost");
     printf("%d moves played, %d checks, %d failed\n", moves, checks, fails);
     return fails != 0;
 }

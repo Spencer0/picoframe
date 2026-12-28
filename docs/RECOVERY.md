@@ -1,13 +1,15 @@
 # Getting the frame back to stock
 
-Status on 2026-12-28: **reading and restarting are proven, restoring is not.**
-Do not write to any partition until every box below is ticked.
+Status on 2026-12-28: **reading, restarting and writing one blank partition back all work.**
+Never write to `uboot` or the loader area before it.
 
 - [x] Full firmware backup, every piece matching the frame
 - [x] The frame enters USB recovery mode, and the PC sees it
 - [x] PC can read firmware in that mode, and it matches the backup
 - [x] PC can restart the frame back into Android from that mode
-- [ ] PC can *write* a partition's own backup back to it (start with `misc`, which is blank)
+- [x] PC can write a partition's own backup back (`radical_update`, 64 MB, blank), with every
+      other area we fingerprinted unchanged
+- [ ] A write that visibly *changes* data, then a restore that undoes it
 - [ ] Maskrom mode reached (the fallback if the bootloader itself is damaged)
 
 ## Everyday use
@@ -39,10 +41,28 @@ All of this relies on a working bootloader. If `uboot` or the loader area before
 it is damaged, only maskrom mode could help, and we have not reached that yet.
 **So never write to those two areas.**
 
+## The restore test
+
+`tools-src/rkrestore.py` wrote the 64 MB `radical_update` backup back in 5.2 s
+(about 12 MB/s). It read back identical, and 12 other areas were unchanged: the
+partition table, `uboot`, `misc`, `resource`, `kernel`, `boot`, `recovery` and
+`kpanic` in full, plus parts of `metadata`, `system` and `userdata`.
+
+We chose `radical_update` over `misc` because an address mistake of one table
+offset (0x2000 sectors) in its middle still lands on blank space.
+
+**What it does not prove:** we wrote zeros over zeros, so a write the frame
+accepted but quietly ignored would look the same. Before replacing `recovery` or
+`boot`, write a known pattern to `radical_update`, read it back, then restore it.
+
+`rkrestore.py` only accepts partitions listed in `WRITABLE`. It checks the backup's
+checksum and the frame's own partition table before writing anything.
+
 ## Tools
 
 - **Driver:** WinUSB for `2207:310D`, installed with Zadig 2.9. Normal adb is unaffected.
 - **`tools-src/rkread.py`:** ours, read-only. It has no write or erase code.
+- **`tools-src/rkrestore.py`:** ours, writes backups back. See above.
 - **xrock 1.1.2** (`tools/`, not in git): `ready` and `version` work. **Do not run
   `capability`**: this bootloader rejects it and every later xrock command fails.
   `rkread.py` clears that state. xrock can write, so `flash read` and

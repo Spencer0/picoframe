@@ -3,7 +3,9 @@
 // three pages showing. So: draw into normal memory, then copy to the live page
 // right after each refresh.
 // Phase 1: moving colour bars, to measure speed.
-// Phase 2: paint with your finger. Exits by itself after argv[1] seconds.
+// Phase 2: tap four white squares, which works out how touch maps to the screen.
+// argv[1] is how many seconds to wait for the taps.
+// Phase 3: paint with your finger using that mapping, for 30 seconds.
 #include <errno.h>
 #include <fcntl.h>
 #include <poll.h>
@@ -90,13 +92,57 @@ static void present(void) {
     if (a > copy_max) copy_max = a;
 }
 
+static int ts, tx = -1, ty = -1;
+
+// Reads pending touch data for up to `ms`. Returns 1 if a new position arrived.
+static int touch(int ms) {
+    struct pollfd p = {ts, POLLIN, 0};
+    struct input_event e;
+    int got = 0;
+    if (poll(&p, 1, ms) <= 0) return 0;
+    while (read(ts, &e, sizeof e) == sizeof e) {
+        if (e.type != EV_ABS) continue;
+        if (e.code == ABS_MT_POSITION_X) tx = e.value, got = 1;
+        if (e.code == ABS_MT_POSITION_Y) ty = e.value, got = 1;
+    }
+    return got && tx >= 0 && ty >= 0;
+}
+
+// Least-squares fit of out = c[0]*x + c[1]*y + c[2] over n points.
+static int fit(int n, const int *x, const int *y, const int *out, double c[3]) {
+    double m[3][4] = {{0}};
+    for (int i = 0; i < n; i++) {
+        double r[4] = {x[i], y[i], 1, out[i]};
+        for (int a = 0; a < 3; a++)
+            for (int b = 0; b < 4; b++) m[a][b] += r[a] * r[b];
+    }
+    for (int k = 0; k < 3; k++) {
+        int best = k;
+        for (int i = k + 1; i < 3; i++)
+            if (m[i][k] * m[i][k] > m[best][k] * m[best][k]) best = i;
+        for (int b = 0; b < 4; b++) {
+            double t = m[k][b];
+            m[k][b] = m[best][b];
+            m[best][b] = t;
+        }
+        if (m[k][k] < 1e-6 && m[k][k] > -1e-6) return -1;
+        for (int i = 0; i < 3; i++) {
+            if (i == k) continue;
+            double q = m[i][k] / m[k][k];
+            for (int b = 0; b < 4; b++) m[i][b] -= q * m[k][b];
+        }
+    }
+    for (int k = 0; k < 3; k++) c[k] = m[k][3] / m[k][k];
+    return 0;
+}
+
 int main(int argc, char **argv) {
     int secs = argc > 1 ? atoi(argv[1]) : 30;
-    alarm(secs + 5); // hard stop, even if the loop below hangs
+    alarm(secs + 45); // hard stop, even if the loop below hangs
     setvbuf(stdout, NULL, _IOLBF, 0);
 
     int fb = open("/dev/graphics/fb0", O_RDWR);
-    int ts = open("/dev/input/event0", O_RDONLY | O_NONBLOCK);
+    ts = open("/dev/input/event0", O_RDONLY | O_NONBLOCK);
     if (fb < 0 || ts < 0 || ioctl(fb, FBIOGET_VSCREENINFO, &v) || ioctl(fb, FBIOGET_FSCREENINFO, &f)) {
         perror("open");
         return 1;
@@ -148,33 +194,54 @@ int main(int argc, char **argv) {
            frames, el, frames / el, draw / 1000.0 / frames, copy_us / 1000.0 / frames, copy_max / 1000.0,
            sync_miss);
 
-    // Corner markers show orientation: white = (0,0), red = +x, green = +y.
+    static const int sx[4] = {150, 650, 650, 150}, sy[4] = {200, 200, 1080, 1080};
+    uint64_t end = t0 + (uint64_t)secs * 1000000u;
+    int rx[4], ry[4], n = 0;
+    while (touch(0)) {}
+    printf("calibration\n");
+    while (n < 4 && now_us() < end) {
+        rect(0, 0, v.xres, v.yres, rgb(16, 16, 40));
+        rect(sx[n] - 45, sy[n] - 45, 90, 90, rgb(255, 255, 255));
+        rect(sx[n] - 8, sy[n] - 8, 16, 16, rgb(255, 0, 0));
+        present();
+        while (!touch(200))
+            if (now_us() >= end) break;
+        if (now_us() >= end) break;
+        while (touch(300)) {} // until the finger lifts or stops moving
+        rx[n] = tx;
+        ry[n] = ty;
+        printf("target %d,%d raw %d,%d\n", sx[n], sy[n], tx, ty);
+        n++;
+        rect(0, 0, v.xres, v.yres, rgb(0, 90, 0)); // green flash: got it
+        present();
+        for (int quiet = 0; quiet < 2;) quiet = touch(300) ? 0 : quiet + 1;
+    }
+    double cx[3], cy[3];
+    if (n < 4 || fit(4, rx, ry, sx, cx) || fit(4, rx, ry, sy, cy)) {
+        printf("calibration incomplete, %d taps\n", n);
+        return 2;
+    }
+    int worst = 0;
+    for (int i = 0; i < 4; i++) {
+        int dx = (int)(cx[0] * rx[i] + cx[1] * ry[i] + cx[2]) - sx[i];
+        int dy = (int)(cy[0] * rx[i] + cy[1] * ry[i] + cy[2]) - sy[i];
+        if (abs(dx) > worst) worst = abs(dx);
+        if (abs(dy) > worst) worst = abs(dy);
+    }
+    printf("fbx = %.4f*x + %.4f*y + %.1f\nfby = %.4f*x + %.4f*y + %.1f\nworst error %d px\n", cx[0], cx[1],
+           cx[2], cy[0], cy[1], cy[2], worst);
+
     rect(0, 0, v.xres, v.yres, rgb(16, 16, 40));
-    rect(0, 0, 100, 100, rgb(255, 255, 255));
-    rect(700, 0, 100, 100, rgb(255, 0, 0));
-    rect(0, 1180, 100, 100, rgb(0, 255, 0));
     present();
     printf("paint phase\n");
-
-    int x = -1, y = -1, touches = 0;
-    struct input_event e;
-    struct pollfd p = {ts, POLLIN, 0};
-    while (now_us() - t0 < (uint64_t)secs * 1000000u) {
-        if (poll(&p, 1, 200) <= 0) continue;
-        while (read(ts, &e, sizeof e) == sizeof e) {
-            if (e.type == EV_ABS && e.code == ABS_MT_POSITION_X) x = e.value;
-            if (e.type == EV_ABS && e.code == ABS_MT_POSITION_Y) y = e.value;
-            if (e.type == EV_SYN && e.code == SYN_REPORT && x >= 0 && y >= 0) {
-                // Touch is landscape (1280x800), the framebuffer portrait. There are two
-                // possible rotations: the colour under the finger tells us which is right.
-                rect(799 - y - 20, x - 20, 40, 40, rgb(255, 255, 0));  // yellow
-                rect(y - 20, 1279 - x - 20, 40, 40, rgb(0, 255, 255)); // cyan
-                if (touches++ % 20 == 0) printf("touch %d %d\n", x, y);
-            }
-        }
+    int touches = 0;
+    end = now_us() + 30000000u;
+    while (now_us() < end) {
+        if (!touch(200)) continue;
+        int px = (int)(cx[0] * tx + cx[1] * ty + cx[2]), py = (int)(cy[0] * tx + cy[1] * ty + cy[2]);
+        rect(px - 20, py - 20, 40, 40, bars[(touches++ / 15) % 7]);
         present();
     }
-    printf("live page at end %d\n", live_page());
-    printf("done, %d touch points\n", touches);
+    printf("live page at end %d\ndone, %d touch points\n", live_page(), touches);
     return 0;
 }

@@ -22,7 +22,7 @@ Start-Sleep 15   # let the stock app settle
 
 $job = Start-Process $adb -ArgumentList "shell `"su 0 sh $d/run.sh $Seconds`"" -NoNewWindow -PassThru
 $t = Get-Date; $shot = $false; $lost = 0
-while (((Get-Date) - $t).TotalSeconds -lt $Seconds + 15) {
+while (-not $job.HasExited -and ((Get-Date) - $t).TotalSeconds -lt $Seconds + 60) {
     $s = ((Get-Date) - $t).TotalSeconds
     if ("$(& $adb get-state 2>$null)".Trim() -ne 'device') { $lost++; 'adb lost at {0:N0}s' -f $s }
     elseif (-not $shot -and $s -gt 20) {

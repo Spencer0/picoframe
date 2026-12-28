@@ -12,10 +12,40 @@ then move the same code to bare metal.
 - `docs/RECOVERY.md`: how to get back to stock, and what is still untested.
   **Read it before writing to any partition.**
 - `first-pixels/`: pauses Android, draws to the screen, reads touch. No flashing.
+- `os/`: the home screen, clock and 2048. `core/` is portable, `plat/` is per machine.
 - `loop/`: the edit-run loop.
 - `tools-src/rkread.py`: read-only client for the USB recovery mode.
 - `CUSTOM_OS_PLAN.md`: the full plan. Written before testing; the README and docs win where they differ.
 - `firmware-backup/`: stock firmware. Not in git.
+
+## The home screen
+
+```powershell
+.\loop\fr.ps1 run os
+```
+
+Add `clock` or `2048` to open that app directly. Saves live on the frame in
+`/data/local/tmp/fr/*.sav`, so swapping in a new build keeps the game.
+
+- **Every app:** the top left corner always goes home.
+- **Clock:** tap the time for 12 or 24 hour. The home button fades after 4 seconds.
+- **2048:** swipe to play. "New game" asks for a second tap mid-game.
+
+To add an app: write `os/core/name.c` with an `App` (open, touch, draw), then add it
+to the list in `app.c` and the cards in `home.c`.
+
+Test on the PC (2048 rules, touch paths, pictures of each screen in `build/shots`):
+
+```powershell
+& S:\LLVM\bin\clang.exe -O1 -Wall -Wextra -D_CRT_SECURE_NO_WARNINGS -Ios/core (Get-ChildItem os\core\*.c).FullName os\core\font.S os\plat\host.c -o build\host.exe
+```
+
+```powershell
+.\build\host.exe build\shots
+```
+
+`tools-src/bakefont.py` (needs Pillow) turns the fonts in `os/assets` into
+`font.bin`. They are Roboto, copied from the frame, Apache License 2.0.
 
 ## Run first pixels
 
@@ -50,6 +80,12 @@ If the frame gets stuck, unplug it for ten seconds and it starts Android again.
 - Two stock programs to distrust: `iotv` (runs as root) and the Adups updater.
 - Static programs need `-fno-emulated-tls` and a 64-byte aligned thread-local
   variable, or Android refuses to start them ("TLS segment is underaligned").
+- The static libc's `rename()` fails here, silently if unchecked: it uses a system
+  call newer than this 3.10 kernel. Use `syscall(SYS_renameat, ...)`, and check
+  the result of any other modern call too.
+- No clock chip shows up in Linux (`/sys/class/rtc` is missing). The time comes from
+  Android over Wi-Fi at power-on, so an OS without Android needs its own answer.
+- Touch positions arrive per finger slot, and the first finger may not be slot 0.
 - `FBIO_WAITFORVSYNC` succeeds but does not wait. Enable ioctl `0x4629` and poll
   `/sys/class/graphics/fb0/vsync` instead.
 - **Page flips are silently ignored** (`FBIOPAN_DISPLAY`, `FBIOPUT_VSCREENINFO`; see
@@ -66,6 +102,7 @@ If the frame gets stuck, unplug it for ten seconds and it starts Android again.
 | Screen refresh, synced | 34 Hz, no missed refreshes in 5 s |
 | Full-screen draw (solid bars, one core) | 3.5 ms of a 29 ms frame |
 | Copying a full frame to the screen | 8.2 ms average, 10.8 ms worst |
+| Home screen program, full redraw (2048) | 15 ms draw + 8 to 10 ms copy |
 | adb while Android is paused | stays connected |
 | Framebuffer | 800x1280 portrait, 3 pages, red at bit 16, green 8, blue 0 |
 | Touch to framebuffer | `fbx = x * 800/1280`, `fby = y * 1280/800`; four real taps within about 25 px |

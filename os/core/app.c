@@ -1,0 +1,79 @@
+#include "app.h"
+#include "gfx.h"
+
+static const App *const apps[] = {&home_app, &clock_app, &g2048_app};
+static int cur, next = -1, force, home_down;
+
+int hits(int x, int y, int rx, int ry, int rw, int rh) { return x >= rx && x < rx + rw && y >= ry && y < ry + rh; }
+
+char *put_num(char *s, unsigned v, int min_digits) {
+    char t[12];
+    int n = 0;
+    do t[n++] = '0' + v % 10; while ((v /= 10) || n < min_digits);
+    while (n) *s++ = t[--n];
+    *s = 0;
+    return s;
+}
+
+// Background colours through the day, blended between these hours.
+void sky(int m, uint32_t *top, uint32_t *bottom) {
+    static const struct { int m; uint32_t a, b; } k[] = {
+        {0, 0x05070f, 0x101a38},    {300, 0x080b1c, 0x26284f},  {390, 0x2b2a5c, 0xc26a5a},
+        {480, 0x2f6aa8, 0x9cc3d8},  {720, 0x2273b8, 0x86bfe0},  {960, 0x2c66a4, 0xc4b48e},
+        {1080, 0x2a2a62, 0xd07048}, {1170, 0x141638, 0x5a3560}, {1290, 0x080b1c, 0x1b2148},
+        {1440, 0x05070f, 0x101a38}};
+    int i = 0;
+    while (m >= k[i + 1].m) i++;
+    int t = (m - k[i].m) * 255 / (k[i + 1].m - k[i].m);
+    *top = gfx_mix(k[i].a, k[i + 1].a, t);
+    *bottom = gfx_mix(k[i].b, k[i + 1].b, t);
+}
+
+void draw_home_button(int a, int pressed) {
+    gfx_round(24, 24, 88, 88, 44, 0xffffff, a * (pressed ? 90 : 38) / 255);
+    // A little house.
+    gfx_line(48, 68, 68, 49, 6, 0xffffff, a);
+    gfx_line(68, 49, 88, 68, 6, 0xffffff, a);
+    gfx_line(54, 66, 54, 86, 6, 0xffffff, a);
+    gfx_line(82, 66, 82, 86, 6, 0xffffff, a);
+    gfx_line(54, 86, 82, 86, 6, 0xffffff, a);
+}
+
+void app_switch(int which) { next = which; }
+
+void app_start(int which, uint64_t now) {
+    cur = which;
+    next = -1;
+    force = 1;
+    apps[cur]->open(now);
+}
+
+void app_touch(int type, int x, int y, uint64_t now) {
+    // The home corner works in every app, so no app can trap you.
+    if (cur != HOME) {
+        int in = hits(x, y, 0, 0, 136, 136);
+        if (type == DOWN && in) {
+            home_down = 1;
+            force = 1;
+        }
+        if (home_down) {
+            if (type == UP) {
+                home_down = 0;
+                force = 1;
+                if (in) app_switch(HOME);
+            }
+            return;
+        }
+    }
+    apps[cur]->touch(type, x, y, now);
+}
+
+int app_draw(uint64_t now) {
+    if (next >= 0) app_start(next, now);
+    int f = force;
+    gfx_left = 0;
+    force = 0;
+    int drew = apps[cur]->draw(now, f);
+    if (drew && home_down) draw_home_button(255, 1);
+    return drew;
+}

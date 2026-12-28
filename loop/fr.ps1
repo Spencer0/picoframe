@@ -1,4 +1,5 @@
 # The edit-run loop. Android is paused on the first run and stays paused.
+#   loop\fr.ps1 run os                           the home screen (add clock or 2048 to open that)
 #   loop\fr.ps1 run first-pixels\pixels.c 300    build, swap in, show the log
 #   loop\fr.ps1 log                              show the program's log
 #   loop\fr.ps1 stock                            stop our program, start Android
@@ -17,10 +18,15 @@ if ($Do -eq 'log') { & $adb shell "cat $d/app.log"; exit 0 }
 if ($Do -eq 'stock') { & $adb shell "su 0 sh $d/stock.sh"; 'Android is starting.'; exit 0 }
 
 $t = Get-Date
-$out = Join-Path $root "build\$([IO.Path]::GetFileNameWithoutExtension($Source))"
+$out = Join-Path $root "build\app-$([IO.Path]::GetFileNameWithoutExtension($Source))"
 New-Item -ItemType Directory -Force (Join-Path $root 'build') | Out-Null
-& $cc --target=armv7a-linux-androideabi23 -static -O2 -g -Wall -Wextra -funwind-tables -fno-emulated-tls `
-    -mfpu=neon-vfpv4 -o $out $Source
+$files = @($Source); $inc = @()
+if (Test-Path $Source -PathType Container) {
+    $files = @(Get-ChildItem "$Source\core\*.c", "$Source\core\*.S", "$Source\plat\linux.c" | ForEach-Object FullName)
+    $inc = @("-I$Source\core")
+}
+& $cc --target=armv7a-linux-androideabi23 -static -O3 -mcpu=cortex-a7 -g -Wall -Wextra -funwind-tables -fno-emulated-tls `
+    -mfpu=neon-vfpv4 -o $out @inc @files
 if ($LASTEXITCODE) { 'Build failed; the frame still runs the old program.'; exit 1 }
 $built = Get-Date
 & $adb push $out "$d/app.new" | Out-Null

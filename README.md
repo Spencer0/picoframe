@@ -12,7 +12,8 @@ then move the same code to bare metal.
 - `docs/RECOVERY.md`: how to get back to stock, and what is still untested.
   **Read it before writing to any partition.**
 - `first-pixels/`: pauses Android, draws to the screen, reads touch. No flashing.
-- `os/`: the home screen, clock and 2048. `core/` is portable, `plat/` is per machine.
+- `bridge/`: the PC side: weather, the time and the coding agent.
+- `os/`: the home screen and its apps. `core/` is portable, `plat/` is per machine.
 - `loop/`: the edit-run loop.
 - `tools-src/rkread.py`: read-only client for the USB recovery mode.
 - `CUSTOM_OS_PLAN.md`: the full plan. Written before testing; the README and docs win where they differ.
@@ -24,12 +25,41 @@ then move the same code to bare metal.
 .\loop\fr.ps1 run os
 ```
 
-Add `clock` or `2048` to open that app directly. Saves live on the frame in
+Add `clock`, `2048`, `weather`, `monitor` or `code` to open that app directly. Saves live on the frame in
 `/data/local/tmp/fr/*.sav`, so swapping in a new build keeps the game.
 
 - **Every app:** the top left corner always goes home.
 - **Clock:** tap the time for 12 or 24 hour. The home button fades after 4 seconds.
 - **2048:** swipe to play. "New game" asks for a second tap mid-game.
+
+- **Weather:** tap the temperature for Celsius. Needs the bridge for updates and keeps the last forecast.
+- **System:** CPU, memory and storage, twice a second.
+- **Code:** type a request, and Claude Code on the PC does it. Needs the bridge.
+
+**Turn the frame upside down** and the picture and touch follow after half a second.
+Add `inverted` at the end of the run command to test that without turning it.
+
+## The PC bridge
+
+```powershell
+python bridge\bridge.py
+```
+
+Leave it running. It reaches the frame through the USB cable and reconnects by itself.
+Sign Claude Code in once, in your browser, before using the Code screen:
+
+```powershell
+python bridge\bridge.py login
+```
+
+- **Place:** put `{"place": "Your City"}` in `bridge/config.json` (not in git). The
+  default, Los Angeles, is a guess from the time zone. Forecasts come from Open-Meteo,
+  which gets the place and nothing else about you.
+- **What the agent can do:** read and write files in `workspace/`. It cannot run
+  commands or use the web, and its file tools are confined to that folder.
+- **Who can talk to it:** only programs on this PC or the frame that hold a random key,
+  made fresh each time the bridge starts.
+- **Tests:** `python bridge\test_bridge.py` uses a stand-in agent.
 
 To add an app: write `os/core/name.c` with an `App` (open, touch, draw), then add it
 to the list in `app.c` and the cards in `home.c`.
@@ -85,6 +115,9 @@ If the frame gets stuck, unplug it for ten seconds and it starts Android again.
   the result of any other modern call too.
 - No clock chip shows up in Linux (`/sys/class/rtc` is missing). The time comes from
   Android over Wi-Fi at power-on, so an OS without Android needs its own answer.
+- The bridge sends the time too, so our program can set the clock without Android.
+- The motion sensor is the input device named `gsensor`; its Y axis reads negative when
+  upright. It was already on after Android started. Starting it without Android is untested.
 - Touch positions arrive per finger slot, and the first finger may not be slot 0.
 - `FBIO_WAITFORVSYNC` succeeds but does not wait. Enable ioctl `0x4629` and poll
   `/sys/class/graphics/fb0/vsync` instead.

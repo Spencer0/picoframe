@@ -220,10 +220,40 @@ static void on_usr1(int sig) {
 // Follows one finger, in landscape coordinates. The panel tags fingers with slots.
 static int ts, slot, finger = -1, raw_x, raw_y, began, moved, ended;
 
+// The motion sensor. Its Y axis reads about -1000000 when the frame stands the right way up.
+static int tilt_fd, tilt_y, tilt_seen, tilt_sign = 1, flipped;
+
+static void read_tilt(uint64_t now) {
+    struct input_event e[16];
+    int n;
+    while ((n = read(tilt_fd, e, sizeof e)) > 0)
+        for (int i = 0; i < n / (int)sizeof *e; i++)
+            if (e[i].type == EV_ABS && e[i].code == ABS_Y) tilt_y = e[i].value, tilt_seen = 1;
+    if (!tilt_seen || finger >= 0) return; // never turn under a finger
+    int f = app_tilt(-tilt_y / 1000 * tilt_sign, now);
+    if (f != flipped) printf("screen turned %s\n", f ? "upside down" : "upright");
+    flipped = f;
+}
+
+// Input numbers depend on driver order, so find the sensor by name.
+static int open_input(const char *name) {
+    for (int i = 0; i < 10; i++) {
+        char path[32], got[64] = "";
+        snprintf(path, sizeof path, "/dev/input/event%d", i);
+        int fd = open(path, O_RDONLY | O_NONBLOCK);
+        if (fd < 0) continue;
+        ioctl(fd, EVIOCGNAME(sizeof got - 1), got);
+        if (!strcmp(got, name)) return fd;
+        close(fd);
+    }
+    return -1;
+}
+
 static void emit(int type) {
     int x = W - 1 - raw_y * W / 800, y = raw_x * H / 1280;
     x = x < 0 ? 0 : x >= W ? W - 1 : x;
     y = y < 0 ? 0 : y >= H ? H - 1 : y;
+    if (flipped) x = W - 1 - x, y = H - 1 - y;
     if (type != MOVE) printf("%s %d,%d\n", type == DOWN ? "down" : "up", x, y);
     app_touch(type, x, y, now_us());
 }
@@ -289,6 +319,11 @@ int main(int argc, char **argv) {
     struct input_absinfo a = {0};
     if (!ioctl(ts, EVIOCGABS(ABS_MT_SLOT), &a)) slot = a.value;
 
+    tilt_fd = open_input("gsensor");
+    if (tilt_fd < 0) puts("no motion sensor");
+    // "inverted" pretends the frame is the other way up, to test without turning it.
+    if (argc > 1 && !strcmp(argv[argc - 1], "inverted")) tilt_sign = -1;
+
     int which = HOME;
     for (int i = 0; i < APPS; i++)
         if (argc > 1 && !strcmp(argv[1], app_names[i])) which = i;
@@ -299,6 +334,7 @@ int main(int argc, char **argv) {
     int drawn = 0, loops = 0, late = 0;
     for (;;) {
         read_touch();
+        read_tilt(now_us());
         net_poll();
         uint64_t t0 = now_us();
         int drew = app_draw(t0);
@@ -309,8 +345,7 @@ int main(int argc, char **argv) {
         read(vs.fd, b, sizeof b);
         if (drew) {
             uint64_t c = now_us();
-            // Columns are stored right to left, so this is everything from gfx_left on.
-            memcpy(mem + off, gfx_px, (size_t)(W - gfx_left) * H * 4);
+            gfx_copy((uint32_t *)(mem + off), flipped);
             c = now_us() - c;
             if (c > copy_max) copy_max = c;
             t1 -= t0;
@@ -322,7 +357,7 @@ int main(int argc, char **argv) {
         if (want_shot) {
             want_shot = 0;
             int s = open(DIR_ "shot.raw", O_WRONLY | O_CREAT | O_TRUNC, 0644);
-            write(s, gfx_px, BYTES);
+            write(s, mem + off, BYTES); // what the panel shows
             close(s);
         }
         if (now_us() - stat > 10000000) {

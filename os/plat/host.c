@@ -241,6 +241,33 @@ int main(int argc, char **argv) {
     link_up = 0;
     app_draw(now);
     shot(dir, "code_lost");
+
+    // Turning the frame: only after half a second, never from lying flat.
+    app_start(CLOCK, now);
+    app_draw(now);
+    CHECK(app_tilt(900, now) == 0 && app_tilt(-900, now) == 0 && app_tilt(-900, now + 400000) == 0);
+    CHECK(app_tilt(900, now + 450000) == 0 && app_tilt(-900, now + 500000) == 0); // a bump starts it over
+    CHECK(app_tilt(-900, now + 900000) == 0 && app_tilt(-900, now + 1000000) == 1);
+    CHECK(app_draw(now) == 1); // everything is redrawn
+    CHECK(app_tilt(0, now + 2000000) == 1 && app_tilt(200, now + 9000000) == 1);
+    CHECK(app_tilt(600, now + 9100000) == 1 && app_tilt(600, now + 9700000) == 0);
+    // Flipped copy: each point lands diagonally opposite, and a partial copy leaves the rest alone.
+    uint32_t *scr = malloc(W * H * 4), *part = malloc(W * H * 4);
+    gfx_left = 0;
+    gfx_copy(scr, 1);
+    int bad = 0;
+    for (int i = 0; i < W * H; i++) bad += scr[i] != gfx_px[W * H - 1 - i];
+    CHECK(!bad);
+    memset(part, 0, W * H * 4);
+    gfx_left = 500;
+    gfx_copy(part, 1);
+    for (int i = 0; i < W * H; i++) bad += part[i] != (i < 500 * H ? 0 : scr[i]);
+    CHECK(!bad);
+    memset(part, 0, W * H * 4);
+    gfx_copy(part, 0);
+    for (int i = 0; i < W * H; i++) bad += part[i] != (i < (W - 500) * H ? gfx_px[i] : 0);
+    CHECK(!bad);
+    gfx_left = 0;
     printf("%d moves played, %d checks, %d failed\n", moves, checks, fails);
     return fails != 0;
 }

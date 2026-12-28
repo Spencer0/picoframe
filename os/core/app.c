@@ -45,6 +45,24 @@ void app_line(const char *s) {
     if (s[0] == 'A') code_line(s + 1);
 }
 
+void app_redraw(void) { force = 1; }
+
+// Turns the picture after half a second clearly the other way up. Lying flat, or
+// standing on a short side, keeps it as it was.
+int app_tilt(int up, uint64_t now) {
+    static int flipped;
+    static uint64_t since;
+    int want = up > 250 ? 0 : up < -250 ? 1 : flipped;
+    if (want == flipped) since = 0;
+    else if (!since) since = now;
+    else if (now - since >= 500000) {
+        flipped = want;
+        since = 0;
+        force = 1;
+    }
+    return flipped;
+}
+
 void app_switch(int which) { next = which; }
 
 void app_start(int which, uint64_t now) {

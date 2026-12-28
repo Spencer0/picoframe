@@ -96,6 +96,19 @@ void gfx_line(float x0, float y0, float x1, float y1, float width, uint32_t c, i
         }
 }
 
+// Columns are stored right to left, so the pixels from gfx_left on come first.
+// Both ways write upwards through screen memory, the way the panel scans it.
+void gfx_copy(uint32_t *screen, int flipped) {
+    int n = (W - gfx_left) * H;
+    if (!flipped) {
+        __builtin_memcpy(screen, gfx_px, (size_t)n * 4);
+        return;
+    }
+    uint32_t *restrict d = screen + W * H - n;
+    const uint32_t *restrict s = gfx_px;
+    for (int i = 0; i < n; i++) d[i] = s[n - 1 - i];
+}
+
 void gfx_crescent(float cx, float cy, float r, uint32_t c, int a) {
     for (int x = (int)(cx - r - 1); x < cx + r + 1; x++)
         for (int y = (int)(cy - r - 1); y < cy + r + 1; y++) {

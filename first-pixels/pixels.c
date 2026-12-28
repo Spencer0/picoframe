@@ -198,6 +198,7 @@ int main(int argc, char **argv) {
     uint64_t end = t0 + (uint64_t)secs * 1000000u;
     int rx[4], ry[4], n = 0;
     while (touch(0)) {}
+again:
     printf("calibration\n");
     while (n < 4 && now_us() < end) {
         rect(0, 0, v.xres, v.yres, rgb(16, 16, 40));
@@ -217,16 +218,24 @@ int main(int argc, char **argv) {
         for (int quiet = 0; quiet < 2;) quiet = touch(300) ? 0 : quiet + 1;
     }
     double cx[3], cy[3];
-    if (n < 4 || fit(4, rx, ry, sx, cx) || fit(4, rx, ry, sy, cy)) {
+    if (n < 4) {
         printf("calibration incomplete, %d taps\n", n);
         return 2;
     }
-    int worst = 0;
-    for (int i = 0; i < 4; i++) {
+    int worst = fit(4, rx, ry, sx, cx) || fit(4, rx, ry, sy, cy) ? 9999 : 0;
+    for (int i = 0; i < 4 && worst < 9999; i++) {
         int dx = (int)(cx[0] * rx[i] + cx[1] * ry[i] + cx[2]) - sx[i];
         int dy = (int)(cy[0] * rx[i] + cy[1] * ry[i] + cy[2]) - sy[i];
         if (abs(dx) > worst) worst = abs(dx);
         if (abs(dy) > worst) worst = abs(dy);
+    }
+    if (worst > 40) { // the taps were not on the squares: red flash, start over
+        printf("taps do not fit, worst error %d px, trying again\n", worst);
+        rect(0, 0, v.xres, v.yres, rgb(160, 0, 0));
+        present();
+        for (int quiet = 0; quiet < 4;) quiet = touch(300) ? 0 : quiet + 1;
+        n = 0;
+        goto again;
     }
     printf("fbx = %.4f*x + %.4f*y + %.1f\nfby = %.4f*x + %.4f*y + %.1f\nworst error %d px\n", cx[0], cx[1],
            cx[2], cy[0], cy[1], cy[2], worst);

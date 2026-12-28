@@ -12,6 +12,7 @@ then move the same code to bare metal.
 - `docs/RECOVERY.md`: how to get back to stock, and what is still untested.
   **Read it before writing to any partition.**
 - `first-pixels/`: pauses Android, draws to the screen, reads touch. No flashing.
+- `loop/`: the edit-run loop.
 - `tools-src/rkread.py`: read-only client for the USB recovery mode.
 - `CUSTOM_OS_PLAN.md`: the full plan. Written before testing; the README and docs win where they differ.
 - `firmware-backup/`: stock firmware. Not in git.
@@ -24,11 +25,21 @@ Build:
 & "$env:LOCALAPPDATA\Android\Sdk\ndk\26.3.11579264\toolchains\llvm\prebuilt\windows-x86_64\bin\clang.exe" --target=armv7a-linux-androideabi23 -static -O2 -g -Wall -Wextra -funwind-tables -fno-emulated-tls -mfpu=neon-vfpv4 -o build\pixels first-pixels\pixels.c
 ```
 
-Run:
+Or build and run in one step with the loop below.
+
+## The edit-run loop
 
 ```powershell
-powershell -ExecutionPolicy Bypass -File first-pixels\run.ps1
+.\loop\fr.ps1 run first-pixels\pixels.c 300
 ```
+
+Builds, swaps the program in and shows its log: about 1.4 s once Android is paused.
+Android is paused on the first run and **stays paused**, so Frameo does not boot
+between runs. `.\loop\fr.ps1 log` shows the log again.
+
+`.\loop\fr.ps1 stock` should start Android again (**not tested yet**). Unplugging the
+frame for ten seconds always does. `first-pixels\run.ps1` is the older one-shot
+runner, which restarts Android after every run.
 
 If the frame gets stuck, unplug it for ten seconds and it starts Android again.
 
@@ -57,5 +68,6 @@ If the frame gets stuck, unplug it for ten seconds and it starts Android again.
 | Copying a full frame to the screen | 8.2 ms average, 10.8 ms worst |
 | adb while Android is paused | stays connected |
 | Framebuffer | 800x1280 portrait, 3 pages, red at bit 16, green 8, blue 0 |
-| Touch | landscape, x 0..1280, y 0..800; rotation to the screen not settled yet |
+| Touch to framebuffer | `fbx = x * 800/1280`, `fby = y * 1280/800`; four real taps within about 25 px |
+| Code change to running on the frame | 1.4 s (build 0.3 s), Android already paused |
 | Recovery mode back to adb | 14 s |

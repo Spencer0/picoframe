@@ -17,7 +17,7 @@ P=${L##*-> }
 DEV=${P#/dev/block/}
 [ -b "$P" ] || fail "cannot find the resource partition"
 [ "$(cat /sys/class/block/$DEV/size)" = 32768 ] || fail "the resource partition has the wrong size"
-[ "$(cat /sys/class/block/$DEV/start)" = 24576 ] || fail "the resource partition is not where the partition map says"
+[ "$(cat /sys/class/block/$DEV/start)" = 32768 ] || fail "the resource partition is not where the partition map says"
 # checks start
 [ "$(stat -c %s $F)" = $((COUNT * 512)) ] || fail "the picture has the wrong size"
 [ "$(first $FIRST)" = "$2" ] || fail "the hardware description does not match the backup"
@@ -27,7 +27,8 @@ NOW=$(first $((FIRST + COUNT)))
 [ "$NOW" = "$3" ] && echo "the maker's picture is there now" || echo "our picture is there now"
 if [ "$1" != write ]; then echo "LOGO OK (checked only, nothing written)"; exit 0; fi
 
-dd if=$F of=$P bs=512 seek=$FIRST conv=notrunc 2>/dev/null
+# This dd has no conv=notrunc. A partition cannot be cut short, so it is not needed.
+dd if=$F of=$P bs=512 seek=$FIRST || fail "dd did not write"
 sync
 echo 3 > /proc/sys/vm/drop_caches
 if [ "$(first $FIRST)" = "$2" ] && [ "$(first $((FIRST + COUNT)))" = "$5" ]; then echo "LOGO OK, written and read back"

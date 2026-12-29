@@ -45,10 +45,12 @@ time zone).
 .\loop\fr.ps1 logo-stock   # WRITES the maker's picture back
 ```
 
-**Not yet written to the frame.** U-Boot does not use the copy in our images. Its code looks for
+**On the frame since 28 Dec 2026.** U-Boot does not use the copy in our images. Its code looks for
 a `logo` partition, which this frame does not have, then takes `logo.bmp` from `resource`.
 That partition also holds the hardware description U-Boot needs, so `loop/logo.sh` writes
 only the sectors of the two pictures and checks the rest against the backup.
+
+Partitions start 8192 sectors later than the loader's `mtdparts` list says. The frame's `dd` has no `conv`.
 
 ## Lessons
 

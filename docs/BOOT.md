@@ -41,7 +41,7 @@ time zone).
 
 ```powershell
 .\loop\fr.ps1 logo-check   # draws ours (build/logo.png) and checks the frame, writing nothing
-.\loop\fr.ps1 logo         # WRITES it; add 'turned' to both if it shows upside down
+.\loop\fr.ps1 logo         # WRITES it; add 'turned' to both for a frame that stands the other way up
 .\loop\fr.ps1 logo-stock   # WRITES the maker's picture back
 ```
 
@@ -58,8 +58,8 @@ Partitions start 8192 sectors later than the loader's `mtdparts` list says. The 
   ignores, any other request until that is zero. It reads 4 (16-bit) at power-on. A
   screen that was already switched hides the bug, so test this from a cold start.
 - The power-on picture is 16-bit. Switching to 32-bit while it is up shows it twice, squashed, on
-  one side. The backlight now stays off from the switch to our first picture. **Built, not yet
-  tried on the frame.** Our own kernel changes format and picture in the same frame.
+  one side. The backlight now stays off from the switch to our first picture. Seen fixed
+  on the frame. Our own kernel changes format and picture in the same frame.
 - Page flips work here. They never did while Android had set up the screen.
 - The maker's `adbd` always gives up root, and the system's `su` needs an Android
   service. `os/boot/su.c` is our own, open to the USB shell only, as Frameo's was.

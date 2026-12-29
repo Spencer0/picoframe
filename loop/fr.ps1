@@ -55,8 +55,8 @@ if ($Do -in 'kernel', 'kernel-check') {
 if ($Do -like 'logo*') {
     $say = python -I "$root\tools-src\mklogo.py" $Source
     $say
-    if ($LASTEXITCODE -or "$say" -notmatch 'head (\w{32}) stock (\w{32}) ours (\w{32})') { exit 1 }
-    $head, $old, $new = $Matches[1..3]
+    if ($LASTEXITCODE -or "$say" -notmatch 'head (\w{32}) stock (\w{32}) ours (\w{32}) other (\w{32})') { exit 1 }
+    $head, $old, $new, $other = $Matches[1..4]
 }
 
 if ("$(& $adb get-state)".Trim() -notin 'device', 'recovery') { 'Frame is not connected.'; exit 1 }
@@ -69,7 +69,7 @@ if ($Do -like 'logo*') {
     & $adb push "$root\build\$img" "$d/logo.part" | Out-Null
     & $adb push "$PSScriptRoot\logo.sh" "$d/" | Out-Null
     $mode = if ($Do -eq 'logo-check') { 'check' } else { 'write' }
-    $say = & $adb shell "su 0 sh $d/logo.sh $mode $head $old $new $want"
+    $say = & $adb shell "su 0 sh $d/logo.sh $mode $head $old $new $other $want"
     $say
     if ("$say" -notmatch 'LOGO OK') { exit 1 }
     exit 0

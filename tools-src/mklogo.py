@@ -19,7 +19,9 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 FIRST, COUNT = 211, 308  # sectors of 512 bytes; also in loop/logo.sh
 W, H = 800, 1280         # the panel is upright, the frame lies on its side
 BACK = 0x0A0D1A
-TURNED = sys.argv[1:] == ["turned"]  # U-Boot cannot tell which way up the frame is
+# U-Boot cannot tell which way up the frame is. On its stand it is the other way up from
+# what the apps start with, so that is the usual picture.
+TURNED = sys.argv[1:] != ["turned"]
 WHITE, BOLT = 0xFFFFFF, 0xFFC83D
 SHADES = 100
 SHAPE = ((62, 0), (0, 92), (42, 92), (26, 160), (98, 58), (54, 58), (78, 0))  # the bolt, 160 high
@@ -32,7 +34,7 @@ def layer(draw):
     return im.resize((H, W), Image.LANCZOS)
 
 
-def pixels():
+def pixels(turned):
     font = ImageFont.truetype(os.path.join(ROOT, "os", "assets", "Roboto-Medium.ttf"), 132 * 4)
     left, top, right, bottom = font.getbbox("SpenceOS")
     cap = font.getbbox("S")
@@ -44,7 +46,7 @@ def pixels():
     out = bytearray(W * H)  # palette number 0 is the background
     for first, im in ((0, text), (SHADES, bolt)):
         # The panel's lines run up the frame, from its right edge: gfx_px in os/core/gfx.h.
-        for i, v in enumerate(im.transpose(Image.ROTATE_90 if not TURNED else Image.ROTATE_270).tobytes()):
+        for i, v in enumerate(im.transpose(Image.ROTATE_270 if turned else Image.ROTATE_90).tobytes()):
             shade = round(v * SHADES / 255)
             if shade:
                 out[i] = first + shade
@@ -108,7 +110,7 @@ def main():
     room = COUNT // 2 * 512
     if stock[:4] != b"RSCE" or a[0] != FIRST or b[0] != FIRST + COUNT // 2 or a[1] != b[1] or not room - 512 < a[1] <= room:
         sys.exit("The backup's pictures are not where they should be.")
-    px = pixels()
+    px = pixels(TURNED)
     pic = bmp(px, stock[a[0] * 512:a[0] * 512 + a[1]])
     if decode(pic) != (px, 0) or len(pic) != a[1]:
         sys.exit("The picture does not read back correctly.")
@@ -123,8 +125,10 @@ def main():
     im = Image.frombytes("P", (W, H), px)
     im.putpalette([v for i in range(256) for v in reversed(pic[54 + 4 * i:57 + 4 * i])])
     im.convert("RGB").transpose(Image.ROTATE_270 if not TURNED else Image.ROTATE_90).save(os.path.join(ROOT, "build", "logo.png"))
-    md5 = [hashlib.md5(d).hexdigest() for d in (head, head + old, head + ours)]
-    print("head %s stock %s ours %s" % tuple(md5))
+    pic = bmp(pixels(not TURNED), stock[a[0] * 512:a[0] * 512 + a[1]])
+    other = (pic + bytes(room - len(pic))) * 2  # ours the other way up may be there already
+    md5 = [hashlib.md5(d).hexdigest() for d in (head, head + old, head + ours, head + other)]
+    print("head %s stock %s ours %s other %s" % tuple(md5))
 
 
 main()

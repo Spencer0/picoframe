@@ -100,7 +100,7 @@ void kfault(int kind, uint32_t *r, uint32_t spsr) {
     static int again;
     static const char *const names[8] = {"reset", "undefined instruction", "supervisor call", "bad jump",
                                          "bad memory access", "unused", "interrupt", "fast interrupt"};
-    if (again++) restart();
+    if (again++) restart(0);
     uint32_t dfsr, dfar, ifsr, ifar;
     CP_R(dfsr, 0, c5, c0, 0);
     CP_R(ifsr, 0, c5, c0, 1);
@@ -111,7 +111,7 @@ void kfault(int kind, uint32_t *r, uint32_t spsr) {
     for (int i = 0; i < 13; i += 4) klog("r%d: %x %x %x %x", i, r[i], r[i + 1], r[i + 2], i < 12 ? r[i + 3] : 0);
     show_fault(names[kind & 7], r[13], kind == 4 ? dfar : ifar);
     store_end();
-    restart();
+    restart(0);
 }
 
 // ---- memory --------------------------------------------------------------
@@ -160,8 +160,6 @@ static uint64_t stat_at;
 static int mhz;
 
 void plat_log(const char *s) { klog("%s", s); }
-int plat_link(void) { return 0; }
-int plat_send(const char *line) { return (void)line, 0; }
 
 // No clock chip: starts from the local time at which this image was packed, or the last
 // time in storage if that is later. It loses the time spent switched off.
@@ -181,6 +179,26 @@ void store_ready(void) {
 void store_saving(void) { // the time goes along with every save
     uint32_t t = time_kept = seconds();
     plat_save("time", &t, sizeof t);
+}
+
+static int digits(const char **s) {
+    int v = 0, minus = **s == '-';
+    for (*s += minus; **s >= '0' && **s <= '9'; ++*s) v = v * 10 + **s - '0';
+    return minus ? -v : v;
+}
+
+void link_line(char *s) {
+    if (s[0] != 'T' || s[1] != 'M' || s[2] != ' ') return app_line(s);
+    const char *p = s + 3;
+    uint32_t t = (uint32_t)digits(&p); // the time in Greenwich, and how far from it we are
+    if (*p == ' ') p++;
+    t += (uint32_t)digits(&p);
+    int off = (int)(t - seconds());
+    if (t < 1700000000 || (off <= 2 && off >= -2)) return;
+    klog("clock moved by %d s", off);
+    started_at += (uint32_t)off;
+    if (time_kept) store_saving();
+    app_redraw();
 }
 
 static uint64_t test_us, touched_at;
@@ -266,16 +284,29 @@ static void show_log(const char *foot) {
     dsb();
 }
 
+static uint64_t leave_at, tap_up;
+static int leave_ours, tap_x, tap_y;
+
+void leave_soon(int ours) { leave_at = now_us() + 200000, leave_ours = ours; }
+
+void tap(int x, int y) {
+    x = x < 0 ? 0 : x >= W ? W - 1 : x, y = y < 0 ? 0 : y >= H ? H - 1 : y;
+    tap_x = flipped ? W - 1 - x : x, tap_y = flipped ? H - 1 - y : y;
+    on_touch(DOWN, tap_x, tap_y, now_us());
+    tap_up = now_us() + 60000;
+}
+
 static void leave(const char *why) {
-    klog("%s, going back to the working OS", why);
+    klog("%s, going back to %s", why, leave_ours ? "our kernel" : "the working OS");
     gfx_clip(0, 0, W, H);
     gfx_fill(0, 0, W, H, 0x101a38, 255);
-    gfx_text(F_DATE, W / 2, H / 2, CENTER, "Going back to the working OS", 0xffffff, 255);
+    gfx_text(F_DATE, W / 2, H / 2, CENTER, leave_ours ? "Starting again" : "Going back to the working OS", 0xffffff, 255);
     gfx_copy(live, flipped);
     dsb();
     store_end();
+    usb_end();
     wait_us(700000);
-    restart();
+    restart(leave_ours);
 }
 
 static void poll(void) {
@@ -283,7 +314,10 @@ static void poll(void) {
     int up, key = button();
     touch_poll();
     store_poll();
+    usb_poll();
     keep_time();
+    if (tap_up && now_us() >= tap_up) tap_up = 0, on_touch(UP, tap_x, tap_y, now_us());
+    if (leave_at && now_us() >= leave_at) leave("the PC asked");
     if (!hold_since && tilt_read(&up)) { // never turn under a finger
         int f = app_tilt(up, now_us());
         if (f != flipped) klog("screen turned %s", f ? "upside down" : "upright");
@@ -342,6 +376,7 @@ static void stress(void) {
         for (int i = 0; i < W * H; i++) sum = (sum << 5 | sum >> 27) ^ pixels[i];
         if (!rounds++) want = sum;
         else if (sum != want) bad++;
+        usb_poll();
         watchdog_kick();
     }
     klog("stress: %u pictures at %d MHz, %u different, draw %u us, copy %u us", rounds, mhz, bad, draw / rounds, copy / rounds);
@@ -437,7 +472,7 @@ void kmain(uint32_t *boot) {
         dsb();
         a = ticks();
         for (volatile int i = 0; i < 100000; i++) {}
-        if (ticks() == a) restart(); // nothing here works without time
+        if (ticks() == a) restart(0); // nothing here works without time
     }
     boot_ticks = ticks();
 

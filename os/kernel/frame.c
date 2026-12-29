@@ -54,8 +54,9 @@ void aim_for_linux(void) {
     dsb();
 }
 
-void restart(void) {
+void restart(int ours) {
     aim_for_linux();
+    if (ours) wr(PMU + 0x38, 0x5242c303);
     wr(CRU + 0x40, 0x11010000); // clocks to the slow crystal first
     dsb();
     wr(CRU + 0x104, 0xeca8);

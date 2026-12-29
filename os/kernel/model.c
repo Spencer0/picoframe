@@ -27,9 +27,9 @@ static __attribute__((noreturn)) void stop(void) {
     for (;;) {}
 }
 
-#define NEED(x) do { if (!(x)) { klog("MODEL line %d: " #x, __LINE__); stop(); } } while (0)
+#define NEED(x) ((x) ? (void)0 : (klog("MODEL line %d: %s", __LINE__, #x), stop()))
 
-static uint32_t cru[128], grf[128], pmu[32], gpio[2], vop[256], shown[64], pwm[16], i2c[256];
+static uint32_t cru[128], grf[192], pmu[32], gpio[2], vop[256], shown[64], pwm[16], i2c[256];
 static uint64_t vop_clear;
 
 // ---- the script: seconds after touch works, finger position or -1 for none, picture name
@@ -124,7 +124,7 @@ static uint8_t chip_read(int addr, int i) {
     if (r == 0xf0) return (uint8_t)page_no;
     if (halted || !start_us) return 0;
     if (r >= 0xb0 && r < 0xb4) return TEST == 2 && stopped() ? 0 : 0x5a;
-    if (at < 0 || script[at].x < 0 || TEST == 8) return 0; // nobody touches it in a test run
+    if (at < 0 || script[at].x < 0 || TEST >= 8) return 0; // nobody touches it in a test run
     int x = script[at].x * 4 / 5, y = script[at].y * 4 / 5;
     if (r >= 0x84) r = 0x84 + (r - 0x84) % 4;
     return r == 0x80 ? 1 : r == 0x84 ? (uint8_t)y : r == 0x85 ? (uint8_t)(y >> 8) : r == 0x86 ? (uint8_t)x : r == 0x87 ? (uint8_t)(x >> 8 | 0x10) : 0;
@@ -258,13 +258,199 @@ static uint32_t mmc_rd(uint32_t a) {
     return a == 0x48 ? mmc_status() : a < 0x90 ? mmc[a / 4] : 0;
 }
 
+// ---- the USB controller, and with TEST 9 a PC that speaks adb
+
+static uint32_t usb[0x400], usb_flags, in_left[2], in_have[2], rx_status, rx_words, rx_at, rx_data[128];
+static uint8_t in_data[2][512 + 4], heard[4200], ask[24][600], body_[4100];
+static int rx_waiting, ask_len[24], ask_in, ask_out, usb_there, step, heard_n, msg_have, phase, log_bytes;
+#define EN(r) (usb[(r) / 4] >> 31)
+
+static void rx_push(uint32_t what, uint32_t ep, const void *p, uint32_t n) {
+    NEED(!rx_waiting && rx_at == rx_words);
+    memcpy(rx_data, p, n);
+    rx_status = what << 17 | n << 4 | ep, rx_words = (n + 3) / 4, rx_at = 0, rx_waiting = 1;
+}
+
+static void pc_send(const void *p, int n) {
+    NEED(ask_in - ask_out < 24 && n <= 600);
+    memcpy(ask[ask_in % 24], p, (size_t)n), ask_len[ask_in++ % 24] = n;
+}
+
+static void pc_msg(const char *cmd, uint32_t a, uint32_t b, const void *p, uint32_t n) {
+    uint32_t m[6] = {0, a, b, n, 0, 0};
+    memcpy(m, cmd, 4);
+    m[5] = ~m[0];
+    pc_send(m, 24);
+    if (n) pc_send(p, (int)n);
+}
+
+static void pc_open(uint32_t id, const char *what) { pc_msg("OPEN", id, 0, what, strlen(what) + 1); }
+
+static int is(const void *a, const char *b) {
+    for (const char *p = a; *b; p++, b++) if (*p != *b) return 0;
+    return 1;
+}
+
+static void pc_heard(const uint32_t *m, const char *b) { // one whole message from the frame
+    uint32_t sum = 0;
+    for (uint32_t i = 0; i < m[3]; i++) sum += (uint8_t)b[i];
+    NEED(sum == m[4] && m[5] == ~m[0]);
+    if (is(m, "CNXN")) {
+        NEED(phase++ == 0 && is(b, "device::") && m[2] == 4096);
+        return pc_open(1, "shell:touch 200 350");
+    }
+    if (is(m, "WRTE")) pc_msg("OKAY", m[2], m[1], 0, 0);
+    if (is(m, "WRTE") && m[2] == 1) NEED(is(b, "ok"));
+    if (is(m, "WRTE") && m[2] == 2) log_bytes += (int)m[3];
+    if (is(m, "OKAY") && m[2] == 3 && phase == 3) {
+        phase++;
+        static const char push[] = "STAT\x0d\0\0\0/x/bridge.keySEND\x13\0\0\0/x/bridge.key,33152DATA\x04\0\0\0abc\nDONE\0\0\0\0";
+        pc_msg("WRTE", 3, m[1], push, sizeof push - 1);
+    }
+    if (is(m, "WRTE") && m[2] == 3) {
+        NEED(m[3] == 24 && is(b, "STAT") && is(b + 16, "OKAY"));
+        pc_msg("WRTE", 3, m[1], "QUIT\0\0\0", 8);
+    }
+    if (is(m, "CLSE")) {
+        if (m[2] == 1) NEED(phase++ == 1), pc_open(2, "shell:log");
+        if (m[2] == 2) NEED(phase++ == 2 && log_bytes > 1000), pc_open(3, "sync:");
+        if (m[2] == 3) NEED(phase++ == 4), pc_open(4, "reverse:forward:tcp:7777;tcp:7777");
+        if (m[2] == 4) NEED(phase++ == 5);
+    }
+    if (is(m, "OPEN")) NEED(phase++ == 6 && is(b, "tcp:7777") && m[3] == 9), pc_msg("OKAY", 100, m[1], 0, 0);
+    if (is(m, "WRTE") && m[2] == 100) {
+        NEED(phase++ == 7 && is(b, "KEY abc\n"));
+        static const char hi[] = "OK\nTM 1900000000 -3600\nAI Ready\n";
+        pc_msg("WRTE", 100, m[1], hi, sizeof hi - 1);
+    }
+    if (is(m, "OKAY") && m[2] == 100 && phase == 8) phase++, klog("MODEL: the PC is done"), pc_open(6, "reboot:recovery");
+}
+
+static void pc_setup(uint32_t a, uint32_t b) {
+    uint32_t s[2] = {a, b};
+    NEED(EN(0xb00)); // it must be listening
+    rx_push(6, 0, s, 8);
+    heard_n = 0;
+}
+
+static void pc_poll(void) {
+    static uint64_t next;
+    static int setup_end;
+    if (TEST != 9 || !usb_there || now_us() < next) return;
+    next = now_us() + 50;
+    if (rx_waiting || rx_at < rx_words) return;
+    if ((rx_status >> 17 & 15) == 6 && !setup_end) {
+        setup_end = 1;
+        rx_push(4, 0, 0, 0);
+        return;
+    }
+    if (setup_end) {
+        setup_end = 0, rx_status = 0, usb[0xb08 / 4] |= 8;
+        return;
+    }
+    // Packets from the frame.
+    for (int i = 0; i < 2; i++) {
+        uint32_t r = i ? 0x920 : 0x900, size = i ? 512 : 64, n = in_left[i] < size ? in_left[i] : size;
+        if (!EN(r) || in_have[i] < n) continue;
+        if (!i) {
+            memcpy(heard + heard_n, in_data[0], n), heard_n += (int)n;
+            if (!n) heard_n = -1;
+        } else for (uint32_t k = 0; k < n; k++) {
+            static uint32_t m[6];
+            if (msg_have < 24) ((uint8_t *)m)[msg_have++] = in_data[1][k];
+            else body_[msg_have++ - 24] = in_data[1][k];
+            if (msg_have >= 24) NEED(m[3] <= 4096);
+            if (msg_have >= 24 && msg_have == 24 + (int)m[3]) {
+                NEED(k == n - 1); // the body travels apart from the header
+                msg_have = 0;
+                pc_heard(m, (char *)body_);
+                memset(body_, 0, 64);
+            }
+        }
+        in_left[i] -= n, in_have[i] = 0;
+        if (!in_left[i]) usb[r / 4] &= ~(1u << 31), usb[r / 4 + 2] |= 1;
+        return;
+    }
+    // Packets to the frame.
+    static int ended;
+    if (ended) {
+        ended = 0, usb[0xb40 / 4] &= ~(1u << 31);
+        rx_push(3, 2, 0, 0);
+        return;
+    }
+    if (ask_out < ask_in && EN(0xb40)) {
+        int k = ask_out % 24, n = ask_len[k] > 512 ? 512 : ask_len[k];
+        rx_push(2, 2, ask[k], (uint32_t)n);
+        ask_len[k] -= n;
+        for (int i = 0; i < ask_len[k]; i++) ask[k][i] = ask[k][i + n];
+        if (!ask_len[k]) ask_out++, ended = 1;
+        return;
+    }
+    // Finding out what was plugged in.
+    if (step == 0) usb_flags |= 1 << 12, step++;
+    else if (step == 1 && !(usb_flags >> 12 & 1)) usb_flags |= 1 << 13, step++;
+    else if (step == 2 && !(usb_flags >> 13 & 1)) pc_setup(0x01000680, 0x00400000), step++;
+    else if (step == 3 && heard_n == 18) {
+        NEED(heard[8] == 7 && heard[9] == 0x22 && heard[10] == 6);
+        pc_setup(0x00050500, 0), step++;
+    } else if (step == 4 && heard_n == -1) {
+        NEED((usb[0x800 / 4] >> 4 & 127) == 5);
+        pc_setup(0x02000680, 0x00ff0000), step++;
+    } else if (step == 5 && heard_n == 32) {
+        NEED(heard[14] == 0xff && heard[15] == 0x42 && heard[20] == 0x81 && heard[27] == 2 && heard[23] == 2);
+        pc_setup(0x0f000680, 0x00050000), step++; // something it does not have
+    } else if (step == 6 && usb[0x900 / 4] >> 21 & 1 && EN(0xb00)) pc_setup(0x00010900, 0), step++, usb[0x900 / 4] &= ~(1u << 21);
+    else if (step == 7 && heard_n == -1) step++, pc_msg("CNXN", 0x01000001, 1 << 20, "host::features=x", 16);
+}
+
+static void usb_wr(uint32_t a, uint32_t v) {
+    if (a >= 0x1000) {
+        int i = a == 0x2000;
+        NEED((a == 0x1000 || i) && in_have[i] < (in_left[i] < (i ? 512u : 64u) ? in_left[i] : (i ? 512u : 64u)));
+        memcpy(in_data[i] + in_have[i], &v, 4), in_have[i] += 4;
+        return;
+    }
+    NEED(cru[0x128 / 4] >> 7 == 0 && !(cru[0x120 / 4] & 0xa0) && a < 0x1000);
+    if (a == 0x10) v = 1u << 31;
+    if (a == 0x14) usb_flags &= ~v;
+    if ((a == 0x908 || a == 0x928 || a == 0xb08 || a == 0xb48)) v = usb[a / 4] & ~v;
+    if (a == 0x900 || a == 0x920) {
+        int i = a == 0x920;
+        if (v >> 30 & 1) v &= ~(3u << 30), in_left[i] = in_have[i] = 0;
+        if (v >> 31 && !EN(a)) {
+            in_left[i] = usb[a / 4 + 4] & 0x7ffff, in_have[i] = 0;
+            uint32_t size = i ? 512 : 64, want = in_left[i] ? (in_left[i] + size - 1) / size : 1;
+            NEED((usb[a / 4 + 4] >> 19 & 1023) == want && v >> 26 & 1);
+        }
+    }
+    if (a == 0x804 && !(v & 2) && !usb_there) NEED(usb[0xc / 4] >> 30 & 1 && !(grf[0x17c / 4] & 1)), usb_there = 1;
+    usb[a / 4] = v;
+}
+
+static uint32_t usb_rd(uint32_t a) {
+    if (a == 0x1000) {
+        NEED(rx_at < rx_words && !rx_waiting);
+        return rx_data[rx_at++];
+    }
+    NEED(a < 0x1000);
+    if (a == 0x14) return pc_poll(), usb_flags | (uint32_t)rx_waiting << 4;
+    if (a == 0x20) {
+        NEED(rx_waiting);
+        rx_waiting = 0;
+        return rx_status;
+    }
+    if (a == 0x918) return 32 - in_have[0] / 4;
+    if (a == 0x938) return EN(0x920) && in_have[1] >= (in_left[1] < 512 ? in_left[1] : 512) ? 0 : 128 - in_have[1] / 4;
+    return usb[a / 4];
+}
+
 // ---- everything else
 
 enum { FRAME_US = 29480 };
 static uint32_t *find(uint32_t a, uint32_t *masked) {
     *masked = 0;
     if (a >= CRU && a < CRU + 0x200) return *masked = 1, &cru[(a - CRU) / 4];
-    if (a >= GRF && a < GRF + 0x200) return *masked = 1, &grf[(a - GRF) / 4];
+    if (a >= GRF && a < GRF + 0x300) return *masked = 1, &grf[(a - GRF) / 4];
     if (a >= PMU && a < PMU + 0x80) return &pmu[(a - PMU) / 4];
     if (a >= PWM && a < PWM + 0x40) return &pwm[(a - PWM) / 4];
     if (a >= VOP && a < VOP + 0x400) return &vop[(a - VOP) / 4];
@@ -281,11 +467,12 @@ void wr(uint32_t a, uint32_t v) {
     }
     if (a >= I2C && a < I2C + 0x400) return i2c_wr(a - I2C, v);
     if (a >= MMC && a < MMC + 0x400) return mmc_wr(a - MMC, v);
+    if (a >> 16 == 0x1018) return usb_wr(a & 0xffff, v);
     uint32_t *p = find(a, &masked);
     if (a >= GPIO2 && a < GPIO2 + 0x100) NEED(!(cru[0xf0 / 4] >> 11 & 1));
     if (a == CRU + 0x104) {
-        NEED(v == 0xeca8 && pmu[0x38 / 4] == 0x5242c300);
-        klog("MODEL: restart into the working OS");
+        NEED(v == 0xeca8 && pmu[0x38 / 4] == (TEST == 9 ? 0x5242c303 : 0x5242c300));
+        klog("MODEL: restart into %s", TEST == 9 ? "our kernel" : "the working OS");
         stop();
     }
     if (a == VOP + 0x10) {
@@ -311,6 +498,7 @@ uint32_t rd(uint32_t a) {
     uint32_t masked;
     if (a >= I2C && a < I2C + 0x400) return i2c_rd(a - I2C);
     if (a >= MMC && a < MMC + 0x400) return mmc_rd(a - MMC);
+    if (a >> 16 == 0x1018) return usb_rd(a & 0xffff);
     if (a == WDT + 8) return 0u - (uint32_t)now_us();
     if (a >= WDT && a < WDT + 0x20) return 0;
     if (a == GPIO2 + 0x50) {
@@ -333,6 +521,7 @@ void model_start(void) {
     if (f >= 0) host(6, read), host(2, &f);
     if (TEST == 8) memcpy(disk + 2048 * 512, "FROSLOG!\0\0\0\0\5", 13);
     if (TEST == 6) disk[5 * 32 * 512 + 100] = 7;
+    usb[0x40 / 4] = 0x4f54310a, usb[0x44 / 4] = 0x24, usb[0x48 / 4] = 2 << 10, usb[0x4c / 4] = 0x3cc0000, usb[0x50 / 4] = 1 << 25 | 1 << 14;
     vop[0x304 / 4] = 1;
     vop[0] = 0x3a;
     grf[0xcc / 4] = grf[0xd0 / 4] = 0x5555;

@@ -8,7 +8,8 @@ In order. Each step is tried from the spare slot before it counts as done.
 - [x] Touch answered in 3 to 6 ms for presses
 - [x] Our own power-on picture
 - [ ] **Storage**: scores and settings survive power-off *(saving and loading work on the frame; next: pull the plug)*
-- [ ] **USB link**: Weather, Code and the right time from the PC; new versions without going back to Linux
+- [x] **USB link**: Weather and the right time from the PC, with adb and nothing to install
+- [ ] Code over the USB link; new versions without going back to Linux
 - [ ] **A way back on the frame**: start Linux from the spare slot with a button, no PC needed
 - [ ] **Try it for a few days** from the spare slot; check the flip, the power button and pulling the plug
 - [ ] **Ours starts first**: our kernel in the main slot, Linux in the spare

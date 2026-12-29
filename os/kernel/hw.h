@@ -17,7 +17,7 @@ void klog(const char *f, ...); // %s, %d, %u, %x (always 8 digits), %c
 
 // The emulator can be built to misbehave: 1 no touch chip, 2 it stops once, 3 a crash,
 // 5 no storage chip, 6 someone else's data in our area, 7 the power goes during a save,
-// 8 the PC asked for a test run.
+// 8 the PC asked for a test run, 9 a PC on the USB cable.
 #ifndef TEST
 #define TEST 0
 #endif
@@ -38,7 +38,7 @@ enum { CRU = 0x20000000, GRF = 0x20008000, PMU = 0x100a0000, WDT = 0x2004c000, P
 
 void aim_for_linux(void);
 void speed_up(void);
-__attribute__((noreturn)) void restart(void);
+__attribute__((noreturn)) void restart(int ours); // into Linux, or into our kernel again
 void watchdog_start(void);
 void watchdog_kick(void);
 int watchdog_runs(void);
@@ -62,3 +62,10 @@ void store_ready(void);  // in kernel.c: the saves have been read
 void store_test(uint32_t seconds); // in kernel.c: go back to Linux after this long without a touch
 void store_saving(void); // in kernel.c: they are about to be written
 int log_length(void);
+
+// usb.c: the cable to the PC, and plat_link and plat_send
+void usb_poll(void); // call as often as possible
+void usb_end(void);
+void link_line(char *line);  // these three in kernel.c: a line from the bridge,
+void tap(int x, int y);      // a press, as the viewer sees the screen,
+void leave_soon(int ours);   // and a restart once the answer is out

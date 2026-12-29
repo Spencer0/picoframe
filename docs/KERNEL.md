@@ -27,7 +27,7 @@ watchdog. `kernel` replaces the spare copy of the working OS; `install` puts it 
 | Power button, watchdog, crash screen | only tested in the emulator, against a model of the chips |
 | Storage | saves scores and settings. Saving, and loading after a restart, seen in the frame's log; not yet tried by pulling the plug |
 | Clock | the last time saved, or when the image was built if later. Loses the time spent switched off |
-| USB | none, so no bridge: Weather and Code show "not connected" |
+| USB | the PC sees an adb device named `picoframe`. Weather and the time through the bridge seen on the frame; Code not yet tried |
 | Wi-Fi | none. The chip is a Rockchip RK915: needs the maker's firmware, an SDIO driver, WPA and TCP/IP |
 | Processor speed | 1008 MHz as in Linux, up from U-Boot's 600. 889 pictures in 33 s on the frame, all identical |
 | Other three cores | not used |
@@ -39,6 +39,23 @@ Its speeds mean nothing for the frame.
 For Wi-Fi, the `system` backup names everything the chip is loaded with (`rk915_fw.bin`, `rk915_patch.bin`,
 `rk915_cal.bin`) and holds the maker's driver, `rk915.ko`, with its function names. Not
 taken out yet. The driver is the only description of the chip we have.
+
+## USB
+
+`os/kernel/usb.c` runs the controller (Synopsys DWC2 at 0x10180000) and speaks just enough adb for
+the PC's own `adb` and `bridge/bridge.py` to work unchanged, with no driver to install.
+
+```powershell
+adb shell log              # everything our kernel has noted so far
+adb shell touch 1000 350   # press the screen there (1280 x 800)
+adb exec-out shot          # the picture as it is drawn: 800 x 1280, 4 bytes a dot, on its side
+adb shell linux            # restart into Linux; "again" restarts our kernel
+```
+
+- `loop\fr.ps1` does `linux` by itself when a command needs it. Writing a new kernel still goes through Linux.
+- adb push takes only the bridge's key. There is no shell and no way to write the chip.
+- Our kernel calls the bridge only when asked to. Calling one that is not there freezes adb on
+  Windows for 2 seconds each time.
 
 ## Storage
 

@@ -141,6 +141,8 @@ def test():
             "processor clock raised, supply 1252 mV", ready, "storage: saved copy", left]
     # Runs in one group follow each other on the same storage chip, as after switching off and on.
     groups = [
+        [("the power goes during a save", 7, ["storage: saved copy 2", "MODEL: the power went"]),
+         ("starting after that", 0, full + ["is damaged, trying the one before", "saves from copy 2"])],
         [("a full session", 0, full), ("the same after a power cycle", 0, full + ["saves from copy"])],
         [("no touch chip", 1, ["touch start failed", "no touch, going back", left])],
         [("touch chip stops", 2, ["touch chip stopped, starting it again", "asked to stop", left])],
@@ -148,10 +150,12 @@ def test():
         [("no storage chip", 5, ["storage: the startup slots are not where", "asked to stop", left])],
         [("other data in our storage area", 6, ["storage: something else is in our area", "asked to stop", left])],
         [("a test run the PC asked for", 8, ["test run: going back after 5 s", "test run over", "speed left alone", "bus: 2 answered", " 0 different", left])],
-        [("the power goes during a save", 7, ["storage: saved copy 2", "MODEL: the power went"]),
-         ("starting after that", 0, full + ["is damaged, trying the one before", "saves from copy 2"])],
+        [("a PC on the USB cable", 9, ["usb: plugged in, high speed", "usb: adb connected", "down 200,350", "got the bridge's key",
+                                      "bridge connected", "clock moved by", "the PC asked, going back to our kernel", "MODEL: restart into our kernel"])],
     ]
-    elfs = {n: compile_kernel("test%d.elf" % n, "-DVIRT", "-DTEST=%d" % n, at=0x50000000) for n in (0, 1, 2, 3, 5, 6, 7, 8)}
+    kinds = (0, 1, 2, 3, 5, 6, 7, 8, 9)
+    with ThreadPoolExecutor(4) as pool:
+        elfs = dict(zip(kinds, pool.map(lambda n: compile_kernel("test%d.elf" % n, "-DVIRT", "-DTEST=%d" % n, at=0x50000000), kinds)))
 
     def run(group):
         lines, bad, before = [], 0, None

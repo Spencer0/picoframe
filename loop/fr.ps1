@@ -60,6 +60,16 @@ if ($Do -like 'logo*') {
     $head, $old, $new = $Matches[1..3]
 }
 
+function Wait-Linux { # 1 once the frame is back in the working OS
+    $t = Get-Date
+    do { Start-Sleep 1; $up = @(& $adb devices | Select-Object -Skip 1) -match '^(?!picoframe)\S+\s+(device|recovery)' } until ($up -or ((Get-Date) - $t).TotalSeconds -gt 120)
+    if (-not $up) { 'The frame did not come back.'; exit 1 }
+    'Back in Linux after {0:N0}s.' -f ((Get-Date) - $t).TotalSeconds
+}
+if (@(& $adb devices) -match '^picoframe\s+device') { # our kernel is running: everything below needs Linux
+    & $adb -s picoframe shell linux
+    Wait-Linux
+}
 if ("$(& $adb get-state)".Trim() -notin 'device', 'recovery') { 'Frame is not connected.'; exit 1 }
 function Show-KernelLog {
     # Our kernel leaves it in its storage area when it restarts: see os/kernel/store.c.
@@ -102,7 +112,7 @@ if ($Do -in 'check', 'install', 'keep-check', 'keep', 'kernel', 'kernel-check', 
         'kernel-check' { Set-Slot recovery check "$root\build\kernel.img" }
         'kernel' {
             Set-Slot recovery write "$root\build\kernel.img"
-            'Starting our kernel. USB goes quiet while it runs. To leave it: hold the screen for 4 seconds, twice.'
+            'Starting our kernel. To leave it: adb shell linux, or hold the screen for 4 seconds, twice.'
             'The spare copy of the working OS is gone until the next: loop\fr.ps1 install'
             & $adb reboot recovery
         }
@@ -116,11 +126,7 @@ if ($Do -in 'check', 'install', 'keep-check', 'keep', 'kernel', 'kernel-check', 
             & $adb push "$root\build\test-run.bin" "$d/test-run.bin" | Out-Null
             & $adb shell "su 0 dd if=$d/test-run.bin of=/dev/block/platform/1021c000.rksdmmc/by-name/radical_update bs=512 seek=2048; sync" | Out-Null
             & $adb reboot recovery
-            $t = Get-Date
-            Start-Sleep 12
-            do { Start-Sleep 1; $up = "$(& $adb devices | Select-Object -Skip 1)" -match '\sdevice' } until ($up -or ((Get-Date) - $t).TotalSeconds -gt 100)
-            if (-not $up) { 'The frame did not come back.'; exit 1 }
-            'Back in Linux after {0:N0}s.' -f ((Get-Date) - $t).TotalSeconds
+            Wait-Linux
             Show-KernelLog
         }
         'keep-check' { Set-Slot boot check $ours }

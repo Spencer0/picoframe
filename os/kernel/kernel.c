@@ -4,6 +4,7 @@
 #include <stdarg.h>
 #include "hw.h"
 #include "net.h"
+#include "../core/http.h"
 #include "../core/app.h"
 #include "../core/gfx.h"
 #include "../core/plat.h"
@@ -166,6 +167,8 @@ void plat_log(const char *s) { klog("%s", s); }
 // No clock chip: starts from the local time at which this image was packed, or the last
 // time in storage if that is later. It loses the time spent switched off.
 static uint32_t started_at, time_kept;
+static uint32_t utc_at_start; // 0 until someone told us
+static int zone, zone_known;  // our clock is this many seconds ahead of Greenwich
 
 static uint32_t seconds(void) {
     if (!started_at) started_at = *(volatile const uint32_t *)&build_time;
@@ -186,14 +189,16 @@ int plat_smooth(int on) {
 void store_ready(void) {
     if (plat_load("smooth", &smooth, sizeof smooth)) smooth = smooth == 1;
     store_loaded();
-    uint32_t t;
-    if (plat_load("time", &t, sizeof t) && t > seconds()) started_at += t - seconds(), app_redraw();
+    uint32_t t[2] = {0, 0};
+    if (plat_load("time", t, 8)) zone = (int)t[1], zone_known = 1;
+    else plat_load("time", t, 4);
+    if (t[0] > seconds()) started_at += t[0] - seconds(), app_redraw();
     time_kept = seconds();
 }
 
 void store_saving(void) { // the time goes along with every save
-    uint32_t t = time_kept = seconds();
-    plat_save("time", &t, sizeof t);
+    uint32_t t[2] = {time_kept = seconds(), (uint32_t)zone};
+    plat_save("time", t, zone_known ? 8 : 4);
 }
 
 static int digits(const char **s) {
@@ -202,18 +207,34 @@ static int digits(const char **s) {
     return minus ? -v : v;
 }
 
+static void set_clock(uint32_t t) {
+    int off = (int)(t - seconds());
+    if (off <= 2 && off >= -2) return;
+    klog("clock moved by %d s", off);
+    started_at += (uint32_t)off;
+    if (time_kept) store_saving();
+    app_redraw();
+}
+
+void time_is(uint32_t utc) { // from the internet
+    utc_at_start = utc - (uint32_t)(now_us() / 1000000);
+    klog("the internet tells the time");
+    if (zone_known) set_clock(utc + (uint32_t)zone);
+}
+
+uint32_t plat_utc(void) { return utc_at_start ? utc_at_start + (uint32_t)(now_us() / 1000000) : 0; }
+void plat_random(void *out, int n) { random_bytes(out, (uint32_t)n); }
+
 void link_line(char *s) {
     if (s[0] != 'T' || s[1] != 'M' || s[2] != ' ') return app_line(s);
     const char *p = s + 3;
     uint32_t t = (uint32_t)digits(&p); // the time in Greenwich, and how far from it we are
     if (*p == ' ') p++;
-    t += (uint32_t)digits(&p);
-    int off = (int)(t - seconds());
-    if (t < 1700000000 || (off <= 2 && off >= -2)) return;
-    klog("clock moved by %d s", off);
-    started_at += (uint32_t)off;
-    if (time_kept) store_saving();
-    app_redraw();
+    if (t < 1700000000) return;
+    utc_at_start = t - (uint32_t)(now_us() / 1000000);
+    int ahead = digits(&p);
+    if (!zone_known || ahead != zone) zone = ahead, zone_known = 1, time_kept ? store_saving() : (void)0;
+    set_clock(t + (uint32_t)zone);
 }
 
 static uint64_t test_us, touched_at;
@@ -336,40 +357,26 @@ static void leave(const char *why) {
     restart(leave_to);
 }
 
-// For trying the network from the PC: adb shell get NAME [PATH] fetches a page and logs what comes.
-static int fetching = -1, fetch_asked;
-static uint32_t fetch_n;
+// For trying the network from the PC: adb shell get URL fetches a page and logs what comes.
+static int fetching;
 static uint64_t fetch_at;
-static char fetch_text[400];
 
-void fetch(const char *what) {
-    int n = 0, h = 0;
-    if (fetching >= 0) plat_close(fetching);
-    while (what[h] > ' ' && h < 120) h++;
-    char name[121];
-    memcpy(name, what, (size_t)h), name[h] = 0;
-    const char *path = what[h] == ' ' ? what + h + 1 : "/", *const parts[5] = {"GET ", path, " HTTP/1.1\r\nHost: ", name, "\r\nConnection: close\r\n\r\n"};
-    for (int i = 0; i < 5; i++) for (const char *s = parts[i]; *s && n < 399; s++) fetch_text[n++] = *s;
-    fetch_text[n] = 0;
-    fetching = plat_open(name, 80), fetch_asked = 0, fetch_n = 0, fetch_at = now_us();
-}
+void fetch(const char *url) { fetching = http_get(url), fetch_at = now_us(); }
 
 static void fetch_poll(void) {
-    static char b[2048];
-    if (fetching < 0) return;
-    int state = plat_state(fetching), n;
-    if (state == CALL_OPEN && !fetch_asked) {
-        klog("get: connected after %u ms", (uint32_t)(now_us() - fetch_at) / 1000);
-        fetch_asked = plat_write(fetching, fetch_text, (int)strlen(fetch_text));
-    }
-    while ((n = plat_read(fetching, b, sizeof b - 1))) {
-        if (!fetch_n) b[n < 200 ? n : 200] = 0, klog("get: %s", b);
-        fetch_n += (uint32_t)n;
-    }
-    if (state != CALL_ENDED && state != CALL_FAILED) return;
-    klog("get: %s, %u bytes in %u ms", state == CALL_ENDED ? "done" : "failed", fetch_n, (uint32_t)(now_us() - fetch_at) / 1000);
-    plat_close(fetching);
-    fetching = -1;
+    static uint32_t longest;
+    uint64_t t = now_us();
+    int s = fetching ? http_state(fetching) : HTTP_BUSY;
+    uint32_t took = (uint32_t)(now_us() - t);
+    if (took > longest) longest = took;
+    if (s == HTTP_BUSY) return;
+    if (s == HTTP_FAILED) klog("get: %s", http_why);
+    klog("get: %u, %u bytes in %u ms, longest step %u us", http_status, http_size, (uint32_t)(now_us() - fetch_at) / 1000, longest);
+    char c = http_body[200];
+    http_body[200] = 0;
+    klog("%s", http_body);
+    http_body[200] = c;
+    fetching = 0, longest = 0;
 }
 
 static void poll(void) {

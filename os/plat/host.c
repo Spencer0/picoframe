@@ -26,6 +26,9 @@ void plat_save(const char *name, const void *buf, int len) {
     memcpy(files[i].data, buf, files[i].len = len);
 }
 
+uint32_t plat_utc(void) { return 1798000000; }
+void plat_random(void *out, int n) { while (n--) ((char *)out)[n] = (char)rand(); }
+
 static int link_up;
 static char sent[600];
 const char *plat_other(void) { return 0; }

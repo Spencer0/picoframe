@@ -8,7 +8,7 @@
 #define memcmp __builtin_memcmp
 
 enum { ICMP = 1, TCP = 6, UDP = 17 };
-enum { CALLS = 4, IN = 32768, OUT = 16384, BIG = 536, THEIRS = 1400 }; // BIG: most we put in a packet, THEIRS: most we take
+enum { CALLS = 5, IN = 32768, OUT = 16384, BIG = 536, THEIRS = 1400 }; // BIG: most we put in a packet, THEIRS: most we take
 
 static uint32_t get16(const uint8_t *p) { return (uint32_t)p[0] << 8 | p[1]; }
 static uint32_t get32(const uint8_t *p) { return get16(p) << 16 | get16(p + 2); }
@@ -151,7 +151,7 @@ static void address_poll(uint64_t t) {
 // ---- connections ---------------------------------------------------------
 // Sequence numbers count bytes, and the place of a byte in a buffer is its number modulo the size.
 
-enum { NOTHING, LOOKUP, GREET, OPEN, DEAD };
+enum { NOTHING, LOOKUP, GREET, OPEN, DEAD, ASK_TIME };
 typedef struct {
     int state, left, ended;      // left: the app is done with it; ended: the other side has said all
     char name[128];
@@ -169,6 +169,7 @@ typedef struct {
 static Call calls[CALLS];
 static struct { char name[128]; uint32_t ip; uint64_t at; } known[4];
 static uint32_t known_n;
+static int time_call = -1; // the one that asks for the time
 
 static int same(const char *a, const char *b) {
     while (*a && *a == *b) a++, b++;
@@ -358,6 +359,34 @@ static void name_in(uint32_t from, uint32_t port, const uint8_t *q, uint32_t n) 
     if ((q[3] & 15) == 0) dead(c, "has no address we can use");
 }
 
+// ---- the time (SNTP) -----------------------------------------------------
+// Uses a Call for the name, then asks once a second until there is an answer.
+
+static uint64_t time_at;
+
+static void ask_time(Call *c) {
+    uint8_t *p = packet + 28;
+    memset(p, 0, 48);
+    p[0] = 0x23, set32(p + 40, c->una), set32(p + 44, c->nxt); // comes back, so we know whose answer it is
+    if (udp_out(c->ip, (int)c->here, 123, 48)) c->again_at = now_us() + 1000000;
+}
+
+static void time_in(uint32_t from, uint32_t port, const uint8_t *p, uint32_t n) {
+    Call *c = time_call < 0 ? 0 : &calls[time_call];
+    if (!c || c->state != ASK_TIME || from != c->ip || port != c->here || n < 48 || get32(p + 24) != c->una || get32(p + 28) != c->nxt || !p[1] || p[1] > 15) return;
+    uint32_t utc = get32(p + 40) - 2208988800u; // it counts from 1900
+    if (utc < 1766000000) return;
+    time_is(utc);
+    c->state = NOTHING, time_call = -1, time_at = now_us() + 6 * 3600000000ull;
+}
+
+static void time_poll(uint64_t t) {
+    if (time_call >= 0 && calls[time_call].state == DEAD) plat_close(time_call), time_call = -1, time_at = t + 30000000;
+    if (time_call >= 0 || t < time_at) return;
+    time_call = plat_open("pool.ntp.org", 123);
+    if (time_call >= 0) random_bytes(&calls[time_call].nxt, 4);
+}
+
 // ---- for the apps --------------------------------------------------------
 
 int plat_open(const char *name, int port) {
@@ -424,6 +453,7 @@ void net_in(const uint8_t *from, int type, const uint8_t *p, uint32_t n) {
         n = get16(b + 4);
         if (get16(b + 6) && sum_with(src, dst, UDP, b, n) != 0xffff) return;
         if (get16(b) == 67 && get16(b + 2) == 68) return address_in(b + 8, n - 8);
+        if (get16(b) == 123 && bound && dst == addr) time_in(src, get16(b + 2), b + 8, n - 8);
         if (get16(b) == 53 && bound && dst == addr) name_in(src, get16(b + 2), b + 8, n - 8);
         return;
     }
@@ -447,6 +477,7 @@ void net_down(void) { up = bound = 0; }
 void net_poll(void) {
     uint64_t t = now_us();
     if (up) address_poll(t);
+    if (bound) time_poll(t);
     for (Call *c = calls; c < calls + CALLS; c++) {
         if (c->state == NOTHING || c->state == DEAD) continue;
         if (t > c->limit && (c->state != OPEN || c->left || c->n)) {
@@ -456,10 +487,11 @@ void net_poll(void) {
         }
         if (!bound) continue;
         if (c->state == LOOKUP) {
-            if ((c->ip = lookup(c->name))) c->state = GREET, c->wait = 1000000, c->again_at = 0, c->rcv = c->rd = 0;
+            if ((c->ip = lookup(c->name))) c->state = c - calls == time_call ? ASK_TIME : GREET, c->wait = 1000000, c->again_at = 0, c->rcv = c->rd = 0;
             else if (t >= c->again_at) ask_name(c, (int)c->wait);
         }
         if (c->state == GREET && t >= c->again_at && tcp_out(c, SYN, c->una, 0)) c->again_at = t + c->wait, c->wait *= 2;
+        if (c->state == ASK_TIME && t >= c->again_at) ask_time(c);
         if (c->state != OPEN) continue;
         if (c->left && c->fin_done && c->ended) { c->state = NOTHING; continue; }
         if ((c->nxt != c->una || c->n) && t >= c->again_at) { // not confirmed in time: once more, and more carefully

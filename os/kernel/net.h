@@ -11,5 +11,6 @@ void net_report(char *out);      // for the PC, up to 200 characters
 // What it needs from the others
 int net_out(const uint8_t *to, int type, const uint8_t *p, uint32_t n); // up to 576 bytes; 0 if there is no room now
 void random_bytes(void *out, uint32_t n);
+void time_is(uint32_t utc); // seconds since 1970
 uint64_t now_us(void);
 void klog(const char *f, ...);

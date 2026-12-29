@@ -17,4 +17,7 @@ int unseal(const uint8_t key[32], const uint8_t nonce[12], const uint8_t *more, 
 void x25519(uint8_t out[32], const uint8_t secret[32], const uint8_t point[32]); // point 0: the starting point
 
 // Is this signature (r and s, size bytes each) over this hash made with this key (x and y)? size 32: P-256, 48: P-384
+// The same with RSA. key: the modulus, size bytes; the exponent is always 65537. pss: the newer way to fill up the hash.
+int signed_rsa(int size, const uint8_t *key, const uint8_t *hash, int hash_n, int pss, const uint8_t *sig, int sig_n);
+void sha512(const void *p, uint32_t n, uint8_t out[64]);
 int signed_by(int size, const uint8_t *key, const uint8_t *hash, int hash_n, const uint8_t *r, const uint8_t *s);

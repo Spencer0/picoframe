@@ -6,6 +6,8 @@ static uint64_t clock_us;
 static uint32_t dice = 1, loss;
 uint64_t now_us(void) { return clock_us; }
 void klog(const char *f, ...) { (void)f; }
+static uint32_t told_time;
+void time_is(uint32_t utc) { told_time = utc; }
 static uint32_t roll(void) { return (dice = dice * 1103515245 + 12345) >> 16 & 0x7fff; }
 void random_bytes(void *out, uint32_t n) { while (n) ((uint8_t *)out)[--n] = (uint8_t)roll(); }
 
@@ -84,10 +86,18 @@ int net_out(const uint8_t *to, int type, const uint8_t *p, uint32_t n) {
         static const uint8_t alias[] = {0xc0, 12, 0, 5, 0, 1, 0, 0, 0, 9, 0, 4, 1, 'x', 0xc0, 16, 0xc0, 32, 0, 1, 0, 1, 0, 0, 0, 9, 0, 4, 0x5d, 0xb8, 0xd8, 0x22};
         __builtin_memcpy(q, p, n);
         q[30] = 0x81, q[31] = 0x80;
-        if (__builtin_memcmp(q + 40, asked, 14)) q[31] = 0x83;
+        if (q[40] == 4 && q[41] == 'p') q[35] = 1, __builtin_memcpy(q + n, "\xc0\x0c\0\1\0\1\0\0\0\x9\0\4\x5d\xb8\xd8\x22", 16), n += 16; // the time server
+        else if (__builtin_memcmp(q + 40, asked, 14)) q[31] = 0x83;
         else q[35] = 2, __builtin_memcpy(q + n, alias, sizeof alias), n += sizeof alias;
         set16(q + 20, 53), set16(q + 22, get16(b)), set16(q + 24, n - 20), set16(q + 26, 0);
         return server_ip(UDP, ROUTER, MINE, q, n - 20), 1;
+    }
+    if (p[9] == UDP && b[3] == 123) {
+        __builtin_memcpy(q, p, n);
+        uint8_t *d = q + 28;
+        d[0] = 0x24, d[1] = 2, __builtin_memcpy(d + 24, d + 40, 8), set32(d + 40, 2208988800u + 1800000000u);
+        set16(q + 20, 123), set16(q + 22, get16(b)), set16(q + 26, 0);
+        return server_ip(UDP, SERVER, MINE, q, n - 20), 1;
     }
     if (p[9] != TCP || get32(p + 16) != SERVER) return s_bad++, 1;
     uint32_t seq = get32(b + 4), len = n - 20 - (b[12] >> 4) * 4u;
@@ -129,6 +139,7 @@ static void test_net(void) {
     net_up(MY_MAC);
     run_net(200);
     CHECK(bound && addr == MINE && router == ROUTER && names[0] == ROUTER && lease == 512);
+    CHECK(told_time == 1800000000 && calls[0].state == NOTHING);
     run_net(300000);
     CHECK(bound && clock_us - bound_at < 100000000); // renewed halfway
     int n = plat_open("nowhere.test", 80);

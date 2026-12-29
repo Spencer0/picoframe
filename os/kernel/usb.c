@@ -184,7 +184,7 @@ static void command(Stream *s, const char *c) {
         const char *text = wifi_report(!!after(c, "wifi scan"));
         s->from = (const uint8_t *)text, s->left = strlen(text);
     }
-    else if (!after(c, "chmod")) say_text(s, "This is picoframe. It knows: log, shot, touch X Y, linux, again, wifi, wifi scan, get NAME PATH\n");
+    else if (!after(c, "chmod")) say_text(s, "This is picoframe. It knows: log, shot, touch X Y, linux, again, wifi, wifi scan, get URL\n");
 }
 
 static void opened(const char *what, uint32_t remote) {

@@ -596,6 +596,7 @@ static void ap_hears(const uint8_t *f, uint32_t n, int locked) {
         }
         static const uint8_t options[] = {1, 4, 255, 255, 255, 0, 3, 4, 10, 0, 0, 1, 6, 4, 10, 0, 0, 1, 51, 4, 0, 1, 0, 0, 54, 4, 10, 0, 0, 1, 255};
         uint8_t *u = q + 8 + 20, *b = u + 8;
+        if (u[3] == 53) return; // it knows no names
         NEED(u[3] == 67 && n == 8 + 28 + 300 && (b[242] == 1 || b[242] == 3));
         memset(af + 4, 255, 6);
         u[1] = 67, u[3] = 68, u[6] = u[7] = 0, b[0] = 2;

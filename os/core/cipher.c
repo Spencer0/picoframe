@@ -98,9 +98,7 @@ static void block512(uint64_t *h, const uint8_t *p) {
     for (int i = 0; i < 8; i++) h[i] += v[i];
 }
 
-void sha384(const void *data, uint32_t n, uint8_t out[48]) {
-    uint64_t h[8] = {0xcbbb9d5dc1059ed8, 0x629a292a367cd507, 0x9159015a3070dd17, 0x152fecd8f70e5939,
-                     0x67332667ffc00b31, 0x8eb44a8768581511, 0xdb0c2e0d64f98fa7, 0x47b5481dbefa4fa4};
+static void sha_long(uint64_t *h, const void *data, uint32_t n, uint8_t *out, int words) {
     const uint8_t *p = data;
     uint8_t last[256] = {0};
     uint32_t left = n;
@@ -110,7 +108,19 @@ void sha384(const void *data, uint32_t n, uint8_t out[48]) {
     last[left] = 0x80;
     to32(last + size - 4, n << 3), last[size - 5] = (uint8_t)(n >> 29);
     for (uint32_t i = 0; i < size; i += 128) block512(h, last + i);
-    for (int i = 0; i < 6; i++) to32(out + 8 * i, (uint32_t)(h[i] >> 32)), to32(out + 8 * i + 4, (uint32_t)h[i]);
+    for (int i = 0; i < words; i++) to32(out + 8 * i, (uint32_t)(h[i] >> 32)), to32(out + 8 * i + 4, (uint32_t)h[i]);
+}
+
+void sha384(const void *p, uint32_t n, uint8_t out[48]) {
+    uint64_t h[8] = {0xcbbb9d5dc1059ed8, 0x629a292a367cd507, 0x9159015a3070dd17, 0x152fecd8f70e5939,
+                     0x67332667ffc00b31, 0x8eb44a8768581511, 0xdb0c2e0d64f98fa7, 0x47b5481dbefa4fa4};
+    sha_long(h, p, n, out, 6);
+}
+
+void sha512(const void *p, uint32_t n, uint8_t out[64]) {
+    uint64_t h[8] = {0x6a09e667f3bcc908, 0xbb67ae8584caa73b, 0x3c6ef372fe94f82b, 0xa54ff53a5f1d36f1,
+                     0x510e527fade682d1, 0x9b05688c2b3e6c1f, 0x1f83d9abfb41bd6b, 0x5be0cd19137e2179};
+    sha_long(h, p, n, out, 8);
 }
 
 void hmac_sha256(const uint8_t *key, uint32_t key_len, const void *p, uint32_t n, uint8_t out[32]) {
@@ -309,7 +319,7 @@ void x25519(uint8_t out[32], const uint8_t secret[32], const uint8_t *point) {
 // ---- signatures: FIPS 186-4, P-256 and P-384 ------------------------------
 // Only checking, so nothing secret here. Numbers are little-endian words, in Montgomery form.
 
-enum { MOST = 12 };
+enum { MOST = 12, LONG = 128 }; // words in a number: on a curve, and with RSA
 typedef struct { uint32_t p[MOST], n[MOST], b[MOST], x[MOST], y[MOST]; } Curve;
 static const Curve curves[2] = {
     {{0xffffffff, 0xffffffff, 0xffffffff, 0x00000000, 0x00000000, 0x00000000, 0x00000001, 0xffffffff},
@@ -324,7 +334,7 @@ static const Curve curves[2] = {
      {0x90ea0e5f, 0x7a431d7c, 0x1d7e819d, 0x0a60b1ce, 0xb5f0b8c0, 0xe9da3113, 0x289a147c, 0xf8f41dbd, 0x9292dc29, 0x5d9e98bf, 0x96262c6f, 0x3617de4a}},
 };
 
-typedef struct { const uint32_t *m; uint32_t inv, square[MOST]; int n; } Mod; // square: to bring a number into Montgomery form
+typedef struct { const uint32_t *m; uint32_t inv, square[LONG]; int n; } Mod; // square: to bring a number into Montgomery form
 
 static int less(const uint32_t *a, const uint32_t *b, int n) {
     while (n--) if (a[n] != b[n]) return a[n] < b[n];
@@ -350,8 +360,9 @@ static void sub_mod(uint32_t *r, const uint32_t *a, const uint32_t *b, const Mod
 }
 
 static void mul_mod(uint32_t *r, const uint32_t *a, const uint32_t *b, const Mod *m) {
-    uint32_t t[MOST + 2] = {0};
+    uint32_t t[LONG + 2];
     int n = m->n;
+    memset(t, 0, (uint32_t)(n + 2) * 4);
     for (int i = 0; i < n; i++) {
         uint64_t c = 0;
         for (int j = 0; j < n; j++) c += (uint64_t)a[j] * b[i] + t[j], t[j] = (uint32_t)c, c >>= 32;
@@ -466,4 +477,49 @@ int signed_by(int size, const uint8_t *key, const uint8_t *hash, int hash_n, con
         if (sum || !less(r, c->p, n)) return 0;
     }
     return 0;
+}
+
+// ---- RSA: RFC 8017, only checking ----------------------------------------
+
+static void hash_of(int hash_n, const void *p, uint32_t n, uint8_t *out) {
+    if (hash_n == 32) sha256(p, n, out);
+    else if (hash_n == 48) sha384(p, n, out);
+    else sha512(p, n, out);
+}
+
+int signed_rsa(int size, const uint8_t *key, const uint8_t *hash, int hash_n, int pss, const uint8_t *sig, int sig_n) {
+    static uint32_t m[LONG], v[LONG], r[LONG], one[LONG] = {1};
+    static Mod mod;
+    static uint8_t b[LONG * 4];
+    int n = size / 4;
+    if (size < 256 || size > LONG * 4 || size & 3 || sig_n != size || !(key[size - 1] & 1) || !(key[0] & 0x80)) return 0;
+    read_number(m, key, n), read_number(v, sig, n);
+    if (!less(v, m, n)) return 0;
+    mod_begin(&mod, m, n);
+    mul_mod(v, v, mod.square, &mod);
+    memcpy(r, v, sizeof r);
+    for (int i = 0; i < 16; i++) mul_mod(r, r, r, &mod); // to the power 65537
+    mul_mod(r, r, v, &mod), mul_mod(r, r, one, &mod);
+    for (int i = 0; i < n; i++) to32(b + 4 * i, r[n - 1 - i]);
+    if (!pss) { // 0 1 255 ... 255 0, which hash, the hash
+        uint8_t kind[19] = {0x30, (uint8_t)(17 + hash_n), 0x30, 13, 6, 9, 0x60, 0x86, 0x48, 1, 0x65, 3, 4, 2, (uint8_t)(hash_n == 32 ? 1 : hash_n == 48 ? 2 : 3), 5, 0, 4, (uint8_t)hash_n};
+        int at = size - hash_n - 19;
+        if (b[0] || b[1] != 1 || b[at - 1]) return 0;
+        for (int i = 2; i < at - 1; i++) if (b[i] != 255) return 0;
+        return equal(b + at, kind, 19) && equal(b + at + 19, hash, (uint32_t)hash_n);
+    }
+    uint8_t *h = b + size - hash_n - 1, again[8 + 64 + 64] = {0}, mask[64], in[68];
+    int len = size - hash_n - 1, salt = len - hash_n;
+    if (b[size - 1] != 0xbc || b[0] & 0x80) return 0; // our moduli always fill their first bit
+    memcpy(in, h, (uint32_t)hash_n);
+    for (int i = 0; i < len; i++) {
+        if (i % hash_n == 0) to32(in + hash_n, (uint32_t)(i / hash_n)), hash_of(hash_n, in, (uint32_t)hash_n + 4, mask);
+        b[i] ^= mask[i % hash_n];
+    }
+    b[0] &= 0x7f;
+    for (int i = 0; i < salt - 1; i++) if (b[i]) return 0;
+    if (b[salt - 1] != 1) return 0;
+    memcpy(again + 8, hash, (uint32_t)hash_n), memcpy(again + 8 + hash_n, b + salt, (uint32_t)hash_n);
+    hash_of(hash_n, again, 8 + 2 * (uint32_t)hash_n, mask);
+    return equal(mask, h, (uint32_t)hash_n);
 }

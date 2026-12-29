@@ -36,6 +36,9 @@ int plat_write(int call, const void *p, int n); // how much of it was taken
 int plat_read(int call, void *p, int n);
 void plat_close(int call);                      // always, also after it failed
 
+uint32_t plat_utc(void);                        // seconds since 1970 in Greenwich, 0 if not known yet
+void plat_random(void *out, int n);             // nobody can guess these
+
 void plat_log(const char *s);
 int plat_load(const char *name, void *buf, int len); // 1 if exactly len bytes were read
 void plat_save(const char *name, const void *buf, int len);

@@ -236,11 +236,11 @@ def test():
                 missing.append("moving itself into place")
             seq, items, kept = saved(where)
             if n == 0:
-                if items.get("2048", b"")[:4] != b"8402" or len(items.get("time", b"")) != 4:
+                if items.get("2048", b"")[:4] != b"8402" or len(items.get("time", b"")) not in (4, 8):
                     missing.append("the game and the time on the chip, found %s" % list(items))
                 if b"asked to stop" not in kept:
                     missing.append("the log on the chip")
-                if before and (seq <= before[0] or items["time"] <= before[1]["time"]):
+                if before and (seq <= before[0] or items["time"][:4] <= before[1]["time"][:4]):
                     missing.append("newer saves than the run before")
                 answers = [int(s.split("answered in ")[1].split()[0]) for s in log.split("\n") if "answered in" in s]
                 if len(answers) < 10:

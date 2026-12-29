@@ -16,7 +16,8 @@ void wait_us(uint32_t us);
 void klog(const char *f, ...); // %s, %d, %u, %x (always 8 digits), %c
 
 // The emulator can be built to misbehave: 1 no touch chip, 2 it stops once, 3 a crash,
-// 5 no storage chip, 6 someone else's data in our area, 7 the power goes during a save.
+// 5 no storage chip, 6 someone else's data in our area, 7 the power goes during a save,
+// 8 the PC asked for a test run.
 #ifndef TEST
 #define TEST 0
 #endif
@@ -36,6 +37,7 @@ enum { CRU = 0x20000000, GRF = 0x20008000, PMU = 0x100a0000, WDT = 0x2004c000, P
        VOP = 0x1010e000, GPIO2 = 0x20084000, I2C = 0x20072000 };
 
 void aim_for_linux(void);
+void speed_up(void);
 __attribute__((noreturn)) void restart(void);
 void watchdog_start(void);
 void watchdog_kick(void);
@@ -50,11 +52,13 @@ extern int touch_state;
 void touch_poll(void);  // call as often as possible; reports through on_touch
 int tilt_read(int *up); // 1 if it has a new reading: 1000 upright, -1000 upside down
 void on_touch(int type, int x, int y, uint64_t t); // as if the frame stands upright; t: when we first knew
+void bus_scan(void);
 void dump(const char *name, uint32_t base, int bytes);
 
 // store.c: the storage chip, and plat_load and plat_save
 void store_poll(void);   // call often; does a little at a time
 void store_end(void);    // before a restart: finishes saving and keeps the log
 void store_ready(void);  // in kernel.c: the saves have been read
+void store_test(uint32_t seconds); // in kernel.c: go back to Linux after this long without a touch
 void store_saving(void); // in kernel.c: they are about to be written
 int log_length(void);

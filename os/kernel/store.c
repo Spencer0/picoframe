@@ -5,7 +5,8 @@
 // Saves live in `radical_update`, 64 MB the maker left blank and nothing here uses:
 //   sectors 0 to 2047      64 places of 32 sectors. Each save writes everything to the next
 //                          place, so the one before survives if the power goes meanwhile.
-//   sectors 2048 to 2304   the log of the last run, for loop/fr.ps1 kernel-log
+//   sectors 2048 to 2304   the log of the last run, for loop/fr.ps1 kernel-log. The PC can put a
+//                          number of seconds in its first sector, for a test run that ends itself.
 #include "hw.h"
 #include "../core/plat.h"
 
@@ -178,6 +179,7 @@ static void start_step(void) {
     } else {
         if (!read_block(AREA + LOG_PLACE)) return off("cannot read the saves");
         if (!(block[0] == MAGIC0 && block[1] == LOG1) && !blank()) return off("something else is in our area");
+        uint32_t test_s = block[0] == MAGIC0 ? block[3] : 0;
         int best;
         do {
             best = -1;
@@ -193,6 +195,12 @@ static void start_step(void) {
         state = READY;
         may_write = 1;
         klog("storage: ready in %u us, next copy %u in place %d", (uint32_t)(now_us() - began), seq + 1, place);
+        if (test_s) { // for this start only
+            memset(block, 0, 512);
+            block[0] = MAGIC0, block[1] = LOG1;
+            if (write_begin(AREA + LOG_PLACE)) while (!write_state() && now_us() - began < 1000000) {}
+            store_test(test_s);
+        }
         store_ready();
 #if TEST == 7
         for (int i = 0; i < 128; i++) block[i] = i * 0x01010101u;

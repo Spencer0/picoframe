@@ -11,12 +11,13 @@
 #   loop\fr.ps1 keep-check                       the same checks as keep, without writing
 #   loop\fr.ps1 kernel-check                     build our own kernel and do everything 'kernel' does, except writing
 #   loop\fr.ps1 kernel                           WRITE our own kernel to the recovery slot, then start it once
+#   loop\fr.ps1 kernel-test 15                   the same, but it comes back to Linux by itself and prints its log
 #   loop\fr.ps1 kernel-log                       what our kernel did, once the frame is back in the working OS
 #   loop\fr.ps1 logo-check                       draw our power-on picture and check, without writing
 #   loop\fr.ps1 logo                             WRITE our power-on picture (add 'turned' if it is upside down)
 #   loop\fr.ps1 logo-stock                       WRITE the maker's power-on picture back
 #   loop\fr.ps1 frameo                           WRITE Frameo's startup back to both slots, and start it
-param([Parameter(Mandatory)][ValidateSet('run', 'log', 'stock', 'sim', 'image', 'check', 'install', 'keep', 'keep-check', 'kernel', 'kernel-check', 'kernel-log', 'logo', 'logo-check', 'logo-stock', 'frameo')][string]$Do, [string]$Source,
+param([Parameter(Mandatory)][ValidateSet('run', 'log', 'stock', 'sim', 'image', 'check', 'install', 'keep', 'keep-check', 'kernel', 'kernel-check', 'kernel-test', 'kernel-log', 'logo', 'logo-check', 'logo-stock', 'frameo')][string]$Do, [string]$Source,
       [Parameter(ValueFromRemainingArguments)][string[]]$AppArgs)
 $adb = "$env:LOCALAPPDATA\Android\Sdk\platform-tools\adb.exe"
 $cc = "$env:LOCALAPPDATA\Android\Sdk\ndk\26.3.11579264\toolchains\llvm\prebuilt\windows-x86_64\bin\clang.exe"
@@ -47,7 +48,7 @@ if ($Do -in 'image', 'check', 'install') {
     if ($LASTEXITCODE -or $Do -eq 'image') { exit $LASTEXITCODE }
 }
 
-if ($Do -in 'kernel', 'kernel-check') {
+if ($Do -in 'kernel', 'kernel-check', 'kernel-test') {
     python -I "$root\tools-src\mkkernel.py"
     if ($LASTEXITCODE) { exit 1 }
 }
@@ -60,7 +61,7 @@ if ($Do -like 'logo*') {
 }
 
 if ("$(& $adb get-state)".Trim() -notin 'device', 'recovery') { 'Frame is not connected.'; exit 1 }
-if ($Do -eq 'kernel-log') {
+function Show-KernelLog {
     # Our kernel leaves it in its storage area when it restarts: see os/kernel/store.c.
     & $adb shell "mkdir -p $d; su 0 dd if=/dev/block/platform/1021c000.rksdmmc/by-name/radical_update of=$d/klog.bin bs=512 skip=2048 count=257; su 0 chmod 644 $d/klog.bin" | Out-Null
     & $adb pull "$d/klog.bin" "$root\build\kernel-last.bin" | Out-Null
@@ -69,8 +70,8 @@ if ($Do -eq 'kernel-log') {
     $text = [Text.Encoding]::ASCII.GetString($b, 512, [BitConverter]::ToInt32($b, 8))
     [IO.File]::WriteAllText("$root\build\kernel-last.log", $text)
     $text
-    exit 0
 }
+if ($Do -eq 'kernel-log') { Show-KernelLog; exit 0 }
 if ($Do -eq 'log') { & $adb shell "cat $d/app.log"; exit 0 }
 & $adb shell "mkdir -p $d"
 & $adb push "$PSScriptRoot\start.sh" "$PSScriptRoot\stock.sh" "$d/" | Out-Null
@@ -84,7 +85,7 @@ if ($Do -like 'logo*') {
     if ("$say" -notmatch 'LOGO OK') { exit 1 }
     exit 0
 }
-if ($Do -in 'check', 'install', 'keep-check', 'keep', 'kernel', 'kernel-check', 'frameo') {
+if ($Do -in 'check', 'install', 'keep-check', 'keep', 'kernel', 'kernel-check', 'kernel-test', 'frameo') {
     # Checks or writes one slot. Returns only if it went well.
     function Set-Slot($slot, $mode, $img) {
         $md5 = (Get-FileHash -Algorithm MD5 $img).Hash.ToLower()
@@ -104,6 +105,23 @@ if ($Do -in 'check', 'install', 'keep-check', 'keep', 'kernel', 'kernel-check', 
             'Starting our kernel. USB goes quiet while it runs. To leave it: hold the screen for 4 seconds, twice.'
             'The spare copy of the working OS is gone until the next: loop\fr.ps1 install'
             & $adb reboot recovery
+        }
+        'kernel-test' {
+            Set-Slot recovery write "$root\build\kernel.img"
+            # The first sector of the log's place, with how long to stay. Our kernel clears it.
+            $b = New-Object byte[] 512
+            [Text.Encoding]::ASCII.GetBytes('FROSLOG!').CopyTo($b, 0)
+            $b[12] = if ($Source) { [byte]$Source } else { 15 }
+            [IO.File]::WriteAllBytes("$root\build\test-run.bin", $b)
+            & $adb push "$root\build\test-run.bin" "$d/test-run.bin" | Out-Null
+            & $adb shell "su 0 dd if=$d/test-run.bin of=/dev/block/platform/1021c000.rksdmmc/by-name/radical_update bs=512 seek=2048; sync" | Out-Null
+            & $adb reboot recovery
+            $t = Get-Date
+            Start-Sleep 12
+            do { Start-Sleep 1; $up = "$(& $adb devices | Select-Object -Skip 1)" -match '\sdevice' } until ($up -or ((Get-Date) - $t).TotalSeconds -gt 100)
+            if (-not $up) { 'The frame did not come back.'; exit 1 }
+            'Back in Linux after {0:N0}s.' -f ((Get-Date) - $t).TotalSeconds
+            Show-KernelLog
         }
         'keep-check' { Set-Slot boot check $ours }
         'keep' { Set-Slot boot write $ours; 'It will start at every power-on now.' }

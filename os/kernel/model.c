@@ -29,7 +29,7 @@ static __attribute__((noreturn)) void stop(void) {
 
 #define NEED(x) do { if (!(x)) { klog("MODEL line %d: " #x, __LINE__); stop(); } } while (0)
 
-static uint32_t cru[128], grf[128], pmu[32], gpio[2], vop[256], shown[64], pwm[4], i2c[256];
+static uint32_t cru[128], grf[128], pmu[32], gpio[2], vop[256], shown[64], pwm[16], i2c[256];
 static uint64_t vop_clear;
 
 // ---- the script: seconds after touch works, finger position or -1 for none, picture name
@@ -124,7 +124,7 @@ static uint8_t chip_read(int addr, int i) {
     if (r == 0xf0) return (uint8_t)page_no;
     if (halted || !start_us) return 0;
     if (r >= 0xb0 && r < 0xb4) return TEST == 2 && stopped() ? 0 : 0x5a;
-    if (at < 0 || script[at].x < 0) return 0;
+    if (at < 0 || script[at].x < 0 || TEST == 8) return 0; // nobody touches it in a test run
     int x = script[at].x * 4 / 5, y = script[at].y * 4 / 5;
     if (r >= 0x84) r = 0x84 + (r - 0x84) % 4;
     return r == 0x80 ? 1 : r == 0x84 ? (uint8_t)y : r == 0x85 ? (uint8_t)(y >> 8) : r == 0x86 ? (uint8_t)x : r == 0x87 ? (uint8_t)(x >> 8 | 0x10) : 0;
@@ -134,7 +134,7 @@ static uint8_t chip_read(int addr, int i) {
 
 static uint64_t due[8];
 static uint8_t sent[256];
-static int sent_n, open_;
+static int sent_n, open_, refused;
 
 static void later(int bit, int bytes) {
     uint32_t div = (i2c[1] & 0xffff) + (i2c[1] >> 16) + 2; // 74.25 MHz / (8 * div)
@@ -151,11 +151,11 @@ static void i2c_wr(uint32_t a, uint32_t v) {
     if (a == 0) {
         if (v & 8 && !(i2c[0] & 8)) {
             NEED(v & 1);
-            open_ = 1, sent_n = 0, later(4, 0);
+            open_ = 1, sent_n = refused = 0, later(4, 0);
         }
         if (v & 0x10 && !(i2c[0] & 0x10)) {
             NEED(open_ && !(v & 8));
-            if (sent_n) chip_write(sent[0] >> 1, sent + 1, sent_n - 1);
+            if (sent_n && !refused) chip_write(sent[0] >> 1, sent + 1, sent_n - 1);
             open_ = sent_n = 0, later(5, 0);
         }
     }
@@ -163,7 +163,7 @@ static void i2c_wr(uint32_t a, uint32_t v) {
         NEED(open_ && !(i2c[0] & 8) && (i2c[0] >> 1 & 3) == 0 && v && v <= 32);
         for (uint32_t i = 0; i < v; i++) sent[sent_n++] = (uint8_t)(i2c[0x100 / 4 + i / 4] >> i % 4 * 8);
         NEED(!(sent[0] & 1));
-        if ((TEST == 1 && sent[0] == 0x80) || (sent[0] != 0x80 && sent[0] != 0x4c)) due[6] = now_us();
+        if ((TEST == 1 && sent[0] == 0x80) || (sent[0] != 0x80 && sent[0] != 0x4c)) due[6] = now_us(), refused = 1;
         else {
             static int deaf; // the motion sensor misses the first two questions, as on the frame
             if (sent[0] != 0x4c || ++deaf > 2) later(2, (int)v);
@@ -266,7 +266,7 @@ static uint32_t *find(uint32_t a, uint32_t *masked) {
     if (a >= CRU && a < CRU + 0x200) return *masked = 1, &cru[(a - CRU) / 4];
     if (a >= GRF && a < GRF + 0x200) return *masked = 1, &grf[(a - GRF) / 4];
     if (a >= PMU && a < PMU + 0x80) return &pmu[(a - PMU) / 4];
-    if (a >= PWM && a < PWM + 0x10) return &pwm[(a - PWM) / 4];
+    if (a >= PWM && a < PWM + 0x40) return &pwm[(a - PWM) / 4];
     if (a >= VOP && a < VOP + 0x400) return &vop[(a - VOP) / 4];
     if (a == GPIO2 || a == GPIO2 + 4) return &gpio[(a - GPIO2) / 4];
     klog("MODEL: no register at %x", a);
@@ -293,6 +293,8 @@ void wr(uint32_t a, uint32_t v) {
         *p = v & 0xf0;
         return;
     }
+    if (a == CRU || a == CRU + 4 || a == CRU + 0x48) NEED(!(cru[0x40 / 4] & 1)); // only while the processor does not use it
+    if (a == CRU + 0x40 && v == 0x10001) NEED(cru[0] == 0x2054 && (cru[0x48 / 4] & 0xff) == 0x15);
     if (a == VOP + 0x308) vop[0x304 / 4] &= ~1u;
     if (a == VOP + 0x90) {
         NEED(!(vop[0x304 / 4] & 1));
@@ -323,10 +325,13 @@ uint32_t rd(uint32_t a) {
 void model_start(void) {
     cru[0xec / 4] = cru[0xf0 / 4] = 0xffff; // every clock off, translation on, light off: the worst case
     cru[0xd8 / 4] = 0xffff;
+    cru[0] = 0x304b, cru[1] = 0x1441, cru[0x40 / 4] = 0x1111, cru[0x44 / 4] = 0x2300, cru[0x48 / 4] = 0x1113;
+    pwm[5] = 0x4d5, pwm[6] = 0x36e, pwm[7] = TEST == 8 ? 0 : 0xb;
     mmc[0] = 0x30, mmc[0x6c / 4] = 0x5342270a, mmc[0x18 / 4] = 0x10000, mmc[0x24 / 4] = 0x280c;
     int open[3] = {(int)"disk.raw", 1, 8}, f = host(1, open);
     int read[3] = {f, (int)disk, sizeof disk};
     if (f >= 0) host(6, read), host(2, &f);
+    if (TEST == 8) memcpy(disk + 2048 * 512, "FROSLOG!\0\0\0\0\5", 13);
     if (TEST == 6) disk[5 * 32 * 512 + 100] = 7;
     vop[0x304 / 4] = 1;
     vop[0] = 0x3a;

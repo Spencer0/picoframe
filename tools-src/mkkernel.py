@@ -137,8 +137,8 @@ def saved(where):
 
 def test():
     left, ready = "MODEL: restart into the working OS", "storage: ready"
-    full = ["touch check 0000005a", "motion sensor id 00000013: ok, try 3", "screen turned upside down", "screen turned upright", "asked to stop",
-            ready, "storage: saved copy", left]
+    full = ["touch check 0000005a", "id 00000013: ok, try ", "screen turned upside down", "screen turned upright", "asked to stop",
+            "processor clock raised, supply 1252 mV", ready, "storage: saved copy", left]
     # Runs in one group follow each other on the same storage chip, as after switching off and on.
     groups = [
         [("a full session", 0, full), ("the same after a power cycle", 0, full + ["saves from copy"])],
@@ -147,10 +147,11 @@ def test():
         [("a crash", 3, ["FAULT bad memory access", "data 00000040", left])],
         [("no storage chip", 5, ["storage: the startup slots are not where", "asked to stop", left])],
         [("other data in our storage area", 6, ["storage: something else is in our area", "asked to stop", left])],
+        [("a test run the PC asked for", 8, ["test run: going back after 5 s", "test run over", "speed left alone", "bus: 2 answered", " 0 different", left])],
         [("the power goes during a save", 7, ["storage: saved copy 2", "MODEL: the power went"]),
          ("starting after that", 0, full + ["is damaged, trying the one before", "saves from copy 2"])],
     ]
-    elfs = {n: compile_kernel("test%d.elf" % n, "-DVIRT", "-DTEST=%d" % n, at=0x50000000) for n in (0, 1, 2, 3, 5, 6, 7)}
+    elfs = {n: compile_kernel("test%d.elf" % n, "-DVIRT", "-DTEST=%d" % n, at=0x50000000) for n in (0, 1, 2, 3, 5, 6, 7, 8)}
 
     def run(group):
         lines, bad, before = [], 0, None

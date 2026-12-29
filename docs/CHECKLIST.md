@@ -7,7 +7,7 @@ In order. Each step is tried from the spare slot before it counts as done.
 - [x] Starts without Linux: screen, touch, all five apps
 - [x] Touch answered in 3 to 6 ms for presses
 - [x] Our own power-on picture
-- [ ] **Storage**: scores and settings survive power-off *(saving works on the frame; next: see a score come back)*
+- [ ] **Storage**: scores and settings survive power-off *(saving and loading work on the frame; next: pull the plug)*
 - [ ] **USB link**: Weather, Code and the right time from the PC; new versions without going back to Linux
 - [ ] **A way back on the frame**: start Linux from the spare slot with a button, no PC needed
 - [ ] **Try it for a few days** from the spare slot; check the flip, the power button and pulling the plug
@@ -18,7 +18,8 @@ In order. Each step is tried from the spare slot before it counts as done.
 - [ ] 2048: get full-screen redraws under the 28 ms measured
 - [ ] Start the right way up at once, not turned a second later
 - [ ] Use the other three processor cores for drawing
-- [ ] Turn the processor up from 599 MHz to the 1008 Linux uses. Helps everything, 2048 most
+- [x] Processor at 1008 MHz, up from 600
+- [x] Test runs that come back to Linux by themselves
 
 ## Without a PC
 

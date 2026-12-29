@@ -13,6 +13,37 @@ void dump(const char *name, uint32_t base, int bytes) {
 // Most CRU and GRF registers take a mask of the bits to change in the upper half.
 static void change(uint32_t reg, uint32_t mask, uint32_t bits) { wr(reg, mask << 16 | bits); }
 
+// ---- processor speed -----------------------------------------------------
+
+// U-Boot leaves the processor at 600 MHz but its supply at 1.25 V. The maker's table allows
+// 1008 MHz from 1.20 V. Changes nothing unless all of that is as expected.
+void speed_up(void) {
+    uint32_t period = rd(PWM + 0x14), duty = rd(PWM + 0x18);
+    // The supply follows the pulse width: 1.45 V less 2.8 mV for each percent.
+    int mv = period && duty <= period ? 1450 - (int)(duty * 280 / period) : 0;
+    if (!(rd(PWM + 0x1c) & 1) || mv < 1200 || mv > 1300 || rd(CRU) != 0x304b || (rd(CRU + 4) & 0x13ff) != 0x1041 ||
+        (rd(CRU + 0x44) & 0x9f) || !(rd(CRU + 0x40) & 1)) {
+        klog("processor speed left alone: %d mV, clock %x %x", mv, rd(CRU), rd(CRU + 4));
+        return;
+    }
+    change(CRU + 0x40, 1, 0);             // on the plain 24 MHz while its clock changes
+    dsb();
+    change(CRU + 0x48, 0xff, 0x15);       // what hangs off it, divided for the higher speed
+    change(CRU, 0x7fff, 2 << 12 | 84);    // 24 MHz * 84 / 2
+    dsb();
+    wait_us(5);
+    int ok = 0;
+    for (uint64_t t = now_us() + 3000; !ok && now_us() < t;) ok = rd(CRU + 4) >> 10 & 1;
+    if (!ok) { // back as it was
+        change(CRU, 0x7fff, 0x304b);
+        change(CRU + 0x48, 0xff, 0x13);
+        wait_us(2000);
+    }
+    change(CRU + 0x40, 1, 1);
+    dsb();
+    klog("processor clock %s, supply %d mV", ok ? "raised" : "did not settle, put back", mv);
+}
+
 // ---- restart and watchdog ------------------------------------------------
 
 // U-Boot reads this after a restart. This value is a normal start; the request for
@@ -99,7 +130,7 @@ int button(void) {
 void screen_start(uint32_t *picture) {
     dump("VOP", VOP, 0xe0);
     dump("VOP memory unit", VOP + 0x300, 0x20);
-    dump("backlight", PWM, 0x10);
+    dump("backlight and voltages", PWM, 0x40);
     if (rd(VOP + 0x304) & 1) {
         klog("turning off the screen's address translation");
         wr(VOP + 0x308, 1);
@@ -224,7 +255,9 @@ static void bus_tune(uint32_t us) { // for three bytes
 
 // ---- touch: GSL3673 ------------------------------------------------------
 
-enum { GSL = 0x40, MOTION = 0x26 };
+enum { GSL = 0x40 };
+// The motion sensor is at 0x26 in Linux but was at 0x27 in our kernel, so both are tried.
+static int motion_addr = 0x27;
 int touch_state = TOUCH_STARTING;
 static int motion_ok, motion_tries;
 static uint64_t motion_at; // when to try starting it again
@@ -237,19 +270,19 @@ static void motion_start(void) {
         {0x17, 0xff, 0x00}, {0x1a, 0xff, 0x00}, {0x7f, 0xff, 0x83}, {0x7f, 0xff, 0x69}, {0x7f, 0xff, 0xbd},
         {0x20, 0x0f, 0x05}, {0x11, 0x80, 0x00}};
     uint8_t id = 0, v;
-    int e = bus_read(MOTION, 1, &id, 1);
+    int e = bus_read(motion_addr, 1, &id, 1);
     for (unsigned i = 0; !e && i < sizeof set / sizeof *set; i++) {
-        e = bus_read(MOTION, set[i][0], &v, 1);
+        e = bus_read(motion_addr, set[i][0], &v, 1);
         v = (v & ~set[i][1]) | set[i][2];
-        if (!e) e = bus_write(MOTION, set[i][0], &v, 1);
+        if (!e) e = bus_write(motion_addr, set[i][0], &v, 1);
         if (!i) wait_us(6000);
     }
-    // On the frame the first question, just after the touch chip starts, went unanswered.
     motion_ok = !e && id == 0x13;
     motion_at = now_us() + 200000;
     motion_tries++;
     if (motion_ok || motion_tries <= 3 || motion_tries == 25)
-        klog("motion sensor id %x: %s, try %d, error %d", id, motion_ok ? "ok" : "no answer", motion_tries, e);
+        klog("motion sensor at %x, id %x: %s, try %d, error %d", motion_addr, id, motion_ok ? "ok" : "no answer", motion_tries, e);
+    if (!motion_ok) motion_addr ^= 1;
 }
 
 int tilt_read(int *up) {
@@ -259,7 +292,7 @@ int tilt_read(int *up) {
     int16_t v[3];
     if (!motion_ok || t < next) return 0;
     next = t + 100000;
-    if (bus_read(MOTION, 2, v, 6)) return 0;
+    if (bus_read(motion_addr, 2, v, 6)) return 0;
     if (logged < 3) klog("motion %d %d %d", v[0] >> 4, v[1] >> 4, v[2] >> 4), logged++;
     *up = -(v[1] >> 4) * 1000 / 1024;
     return 1;
@@ -377,6 +410,16 @@ static void gsl_read(uint64_t t) {
         ignoring = 1;
         on_touch(UP, x, y, t);
     } else if (best) on_touch(MOVE, x = bx, y = by, t);
+}
+
+// For test runs: who answers on the bus.
+void bus_scan(void) {
+    int n = 0;
+    for (int a = 8; a < 0x78; a++) {
+        uint8_t v = 0;
+        if (!bus_read(a, a == GSL ? 0xb0 : 1, &v, 1)) klog("bus: %x answers, register 1 is %x", a, v), n++;
+    }
+    klog("bus: %d answered", n);
 }
 
 void touch_poll(void) {

@@ -183,6 +183,13 @@ void store_saving(void) { // the time goes along with every save
     plat_save("time", &t, sizeof t);
 }
 
+static uint64_t test_us, touched_at;
+
+void store_test(uint32_t s) {
+    klog("test run: going back after %u s without a touch", s);
+    test_us = s * 1000000ull;
+}
+
 static void keep_time(void) {
     if (time_kept && seconds() - time_kept >= 600) store_saving();
 }
@@ -215,6 +222,7 @@ static uint32_t late;
 
 // Touch is as if the frame stands upright; the apps want it as the viewer sees it.
 void on_touch(int type, int x, int y, uint64_t t) {
+    touched_at = t;
     if (flipped) x = W - 1 - x, y = H - 1 - y;
     if (type == DOWN) {
         press_at = hold_since = t;
@@ -283,6 +291,7 @@ static void poll(void) {
     }
     int hold = 0;
     if (hold_since && now_us() - hold_since > 4000000) hold = long_hold = 1, hold_since = 0;
+    if (test_us && now_us() - touched_at > test_us) leave("test run over");
     if (key == 2 || (hold && log_shown)) leave("asked to stop");
     if (key == 1 || hold) {
         // Let the app see the finger go, somewhere harmless.
@@ -314,6 +323,31 @@ static void wait_frame(void) {
     idle_us += (uint32_t)(now_us() - t0);
 }
 
+// Part of a test run: the same picture over and over must come out the same every time.
+static void stress(void) {
+    uint32_t want = 0, bad = 0, rounds = 0, draw = 0, copy = 0;
+    uint64_t began = now_us();
+    while (now_us() - began < 3000000 || now_us() - began + 12000000 < test_us) {
+        uint64_t t = now_us();
+        gfx_clip(0, 0, W, H);
+        gfx_gradient(0x203060, 0xa06040);
+        for (int i = 0; i < 6; i++) gfx_round(40 + i % 3 * 400, 60 + i / 3 * 360, 360, 320, 44, 0x3d5afe + i * 0x102030, 200);
+        gfx_text(F_CLOCK, W / 2, 500, CENTER, "12:34", 0xffffff, 230);
+        draw += (uint32_t)(now_us() - t);
+        t = now_us();
+        gfx_copy(live, flipped);
+        dsb();
+        copy += (uint32_t)(now_us() - t);
+        uint32_t sum = 0;
+        for (int i = 0; i < W * H; i++) sum = (sum << 5 | sum >> 27) ^ pixels[i];
+        if (!rounds++) want = sum;
+        else if (sum != want) bad++;
+        watchdog_kick();
+    }
+    klog("stress: %u pictures at %d MHz, %u different, draw %u us, copy %u us", rounds, mhz, bad, draw / rounds, copy / rounds);
+    app_redraw();
+}
+
 #if TEST == 3
 #define TEST_CRASH if (now_us() > 2000000) *(volatile int *)0x00000040 = 1;
 #else
@@ -324,10 +358,12 @@ static __attribute__((noreturn)) void run(void) {
     uint32_t pictures = 0, draw_us = 0, draw_max = 0, copy_us = 0;
     uint64_t report = now_us() + 10000000;
     app_start(HOME, now_us());
+    int stressed = 0;
     for (int first = 1;;) {
         TEST_CRASH
         watchdog_kick();
         poll();
+        if (test_us && !stressed && now_us() > 3000000) stressed = 1, bus_scan(), stress();
         if (log_shown) {
             urgent = 0;
             wait_frame();
@@ -407,6 +443,7 @@ void kmain(uint32_t *boot) {
 
     memory_on();
     klog("memory management and caches on, timer %u Hz", v);
+    speed_up();
     measure_speed();
     klog("processor %d MHz, watchdog counting: %s", mhz, watchdog_runs() ? "yes" : "NO");
     pins_start();

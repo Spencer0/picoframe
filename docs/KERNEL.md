@@ -8,6 +8,7 @@ app, against 6.8 MB for the maker's Linux alone.
 python -I tools-src\mkkernel.py test    # run it on this PC, with faults too
 .\loop\fr.ps1 kernel-check              # build it and check the slot, writing nothing
 .\loop\fr.ps1 kernel                    # WRITES it to the recovery slot and starts it once
+.\loop\fr.ps1 kernel-test 45           # WRITES it, runs it 45 s with a drawing test, comes back, prints its log
 .\loop\fr.ps1 kernel-log                # afterwards: what it did
 ```
 
@@ -22,13 +23,14 @@ watchdog. `kernel` replaces the spare copy of the working OS; `install` puts it 
 | Part | State |
 | --- | --- |
 | Screen, touch, opening apps, the report screen | seen working on the frame |
-| Turning over | did not work on the frame: the motion sensor missed its first question. Now asks again; not yet tried there |
+| Turning over | the motion sensor answers on the frame, at 0x27 where Linux finds it at 0x26 (we try both). Turning the picture there not yet seen |
 | Power button, watchdog, crash screen | only tested in the emulator, against a model of the chips |
-| Storage | saves scores and settings. Saving seen on the frame; reading them back there not yet |
+| Storage | saves scores and settings. Saving, and loading after a restart, seen in the frame's log; not yet tried by pulling the plug |
 | Clock | the last time saved, or when the image was built if later. Loses the time spent switched off |
 | USB | none, so no bridge: Weather and Code show "not connected" |
 | Wi-Fi | none. The chip is a Rockchip RK915: needs the maker's firmware, an SDIO driver, WPA and TCP/IP |
-| Other three cores, processor speed | not used; it runs at the 599 MHz U-Boot leaves, where Linux uses 1008 |
+| Processor speed | 1008 MHz as in Linux, up from U-Boot's 600. 889 pictures in 33 s on the frame, all identical |
+| Other three cores | not used |
 
 The emulator proves our logic, not the maker's hardware. `os/kernel/model.c` is written from
 the same reading of the maker's code as the drivers, so a misreading would pass in both.
@@ -73,7 +75,9 @@ is blank in our backup. The Linux version keeps its own saves elsewhere; the two
 - Touch: GSL3673 at address 0x40 on I2C0 (0x20072000). Reset is GPIO2 C2, ready is GPIO2 C3.
   Its program (20 KB) must be sent at every start; `tools-src/touchfw.py` takes it from the
   backup, and it stays out of git. Fingers are at 0x80; 0xb0 reads 5a5a5a5a when it is well.
-- Motion sensor at 0x26 on the same bus: Y is register 4, 1024 counts to 1 g, negative upright.
+- The processor's supply is PWM1 (0x20050010): 1.45 V less 2.8 mV for each percent of pulse. U-Boot
+  leaves 1.25 V; the maker's table asks 1.20 V for 1008 MHz. We raise only the clock.
+- Motion sensor at 0x26 (0x27 in our kernel) on the same bus: Y is register 4, 1024 counts to 1 g, negative upright.
 - GPIO2 B5 must stay high or the frame switches off. The power button is GPIO2 B6, low when pressed.
 - The log is at 0x7f100000, where Linux looked for its last log. It picks that place at each
   start, so it may miss ours. The report on the screen does not depend on it.

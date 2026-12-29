@@ -10,7 +10,7 @@ In order. Each step is tried from the spare slot before it counts as done.
 - [ ] **Storage**: scores and settings survive power-off *(saving and loading work on the frame; next: pull the plug)*
 - [x] **USB link**: Weather and the right time from the PC, with adb and nothing to install
 - [x] New versions started over USB in 2 seconds, without Linux and without writing to the chip
-- [ ] Code over the USB link *(works up to signing in: run `python bridge/bridge.py login` on the PC)*
+- [x] Code over the USB link, able to change picoframe itself while you talk to it
 - [x] A Linux card on the home screen: two taps restart into it
 - [ ] The same card, once ours is in the main slot: start Linux from the spare
 - [ ] **Try it for a few days** from the spare slot; check the power button and pulling the plug

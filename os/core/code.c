@@ -174,7 +174,7 @@ static void touch(int type, int x, int y, uint64_t now) {
             drag_y = y;
             drag_scroll = scroll;
         }
-        dirty = 1;
+        if (held < 0) dirty = 1;
     }
     if (type == MOVE && dragging) {
         int max = nlines - visible(), was = scroll;

@@ -28,7 +28,7 @@ watchdog. `kernel` replaces the spare copy of the working OS; `install` puts it 
 | Power button, watchdog, crash screen | only tested in the emulator, against a model of the chips |
 | Storage | saves scores and settings. Saving, and loading after a restart, seen in the frame's log; not yet tried by pulling the plug |
 | Clock | the last time saved, or when the image was built if later. Loses the time spent switched off |
-| USB | the PC sees an adb device named `picoframe`. Weather and the time through the bridge seen on the frame. Code reaches Claude on the PC and shows its answer, so far only that it is not signed in |
+| USB | the PC sees an adb device named `picoframe`. Weather and the time through the bridge seen on the frame. Code works too: Claude on the PC can rebuild this system from the frame, see AGENT.md |
 | Wi-Fi | none. The chip is a Rockchip RK915: needs the maker's firmware, an SDIO driver, WPA and TCP/IP |
 | Processor speed | 1008 MHz as in Linux, up from U-Boot's 600. 889 pictures in 33 s on the frame, all identical |
 | Other three cores | not used |

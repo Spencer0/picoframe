@@ -74,8 +74,11 @@ python bridge\bridge.py login
 - **Place:** put `{"place": "Your City"}` in `bridge/config.json` (not in git). The
   default, Los Angeles, is a guess from the time zone. Forecasts come from Open-Meteo,
   which gets the place and nothing else about you.
-- **What the agent can do:** read and write files in `workspace/`. It cannot run
-  commands or use the web, and its file tools are confined to that folder.
+- **What the agent can do:** change anything in this project, run commands on this PC, use
+  the web, and build and start new versions on the frame. So whoever can touch the frame while the
+  bridge runs can have commands run on this PC. `docs/AGENT.md` is what it is told.
+- **What holds it back:** your own Claude Code rules, and a list in `bridge/bridge.py` that refuses
+  writing the main slot or the loader. That stops mistakes; it is not a wall.
 - **Who can talk to it:** only programs on this PC or the frame that hold a random key,
   made fresh each time the bridge starts.
 - **Tests:** `python bridge\test_bridge.py` uses a stand-in agent.

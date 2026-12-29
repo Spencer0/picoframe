@@ -19,6 +19,7 @@ static int dirty = 1, loaded, was_linked;
 static struct { char lat[12], lon[12], name[40]; } place; // sent to Open-Meteo, and to nobody else
 static int request, failures, was_old; // request: 0 when none is under way
 static uint64_t next_at, came_at;
+static int news = 1; // goes up with each change
 
 static const char *next_int(const char *s, int *out) {
     int neg = 0, v = 0, digits = 0;
@@ -44,7 +45,7 @@ static void take(Weather *n) {
     n->valid = 1;
     w = *n;
     plat_save("weather", &w, sizeof w);
-    dirty = 1;
+    dirty = 1, news++;
 }
 
 // All the numbers in the order of the struct, then the place name.
@@ -270,7 +271,7 @@ static void touch(int type, int x, int y, uint64_t now) {
     if (type != UP || !hits(x, y, 40, 130, 760, 290)) return;
     w.celsius = !w.celsius;
     plat_save("weather", &w, sizeof w);
-    dirty = 1;
+    dirty = 1, news++;
 }
 
 static void hour_text(char *s, int h) {
@@ -349,6 +350,52 @@ static int draw(uint64_t now, int force) {
         weather_icon(x - 48, 715, 0.5f, w.d[i].code, 1);
         temp_text(F_UI, x + 6, 712, LEFT, w.d[i].hi);
         temp_text(F_SMALL, x + 6, 750, LEFT, w.d[i].lo);
+    }
+    return 1;
+}
+
+// ---- the card on the home screen -----------------------------------------
+
+int weather_news(void) { return news; }
+
+static int falls(int code) { return code >= 51; } // rain, snow or thunder
+
+static const char *next_change(char *out) { // "Rain at 2 PM", or the high and low when nothing changes
+    int now = falls(w.h[0].code) || falls(w.code), i = 1;
+    while (i < HOURS && falls(w.h[i].code) == now) i++;
+    if (i == HOURS) return 0;
+    const char *s = now ? "Dry" : words(w.h[i].code, 1);
+    char *p = out;
+    if (w.h[i].code >= 95 && !now) s = "Storm";
+    while (*s) *p++ = *s++;
+    for (s = " at "; *s;) *p++ = *s++;
+    hour_text(p, w.h[i].hour);
+    return out;
+}
+
+// The card's color and picture. 0 if there is no forecast worth showing: then it looks like the others.
+int weather_card(int x, int y, int cw, int ch, int in, int alpha) {
+    load();
+    uint32_t t = plat_utc();
+    if (!w.valid || (place.lat[0] ? hours_old() > 6 : t > (uint32_t)w.when + 6 * 3600)) return 0;
+    int c = w.code, snow = (c >= 71 && c <= 77) || c == 85 || c == 86;
+    uint32_t sky = c >= 95 ? 0x45456e : snow ? 0x6f8fae : c >= 51 ? 0x3c6089 : c >= 3 ? 0x5b7590 : c == 2 ? 0x3b8fcb : 0x1f8fe3;
+    if (!w.day) sky = c >= 3 ? 0x2f3d59 : 0x202c63;
+    gfx_round(x + in, y + in, cw - 2 * in, ch - 2 * in, 44, sky, alpha);
+    char s[24];
+    temp(s, w.now);
+    int font = gfx_text_w(F_TITLE, s) > 136 ? F_DATE : F_TITLE, wide = 112 + gfx_text_w(font, s) + 26, left = x + (cw - wide) / 2;
+    weather_icon(left + 46, y + 88 + (c > 48 ? -6 : 0), 0.8f, c, w.day);
+    temp_text(font, left + 112, y + 88 + gfx_cap(font) / 2, LEFT, w.now);
+    const char *say = words(c, w.day), *then = next_change(s);
+    gfx_text(F_UI, x + cw / 2, y + 190, CENTER, say, 0xffffff, 255);
+    if (then) gfx_text(F_UI, x + cw / 2, y + 234, CENTER, then, 0xffffff, 190);
+    else {
+        char hi[8], lo[8];
+        temp(hi, w.d[0].hi), temp(lo, w.d[0].lo);
+        gfx_text(F_UI, x + cw / 2 - 14, y + 234, RIGHT, hi, 0xffffff, 230);
+        gfx_text(F_UI, x + cw / 2, y + 234, CENTER, "/", 0xffffff, 130);
+        gfx_text(F_UI, x + cw / 2 + 14, y + 234, LEFT, lo, 0xffffff, 170);
     }
     return 1;
 }

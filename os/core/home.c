@@ -10,7 +10,7 @@ static const struct { int app; const char *name; uint32_t color; } cards[] = {
 enum { N = sizeof cards / sizeof *cards };
 static int shown[N], count, page, from_x; // the cards that are switched on; a swipe turns the page
 enum { GEAR = 100, GX = W - X0 - 84, GY = 82, GS = 84 }; // the settings button, next to the date
-static int pressed = -1, shown_minute, changed = -1; // changed: a card to redraw by itself
+static int pressed = -1, shown_minute, shown_news, changed = -1; // changed: a card to redraw by itself
 
 static const char *const days[] = {"Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"};
 static const char *const months[] = {"January", "February", "March", "April", "May", "June", "July",
@@ -129,6 +129,13 @@ static int draw(uint64_t now, int force) {
     Clock c;
     plat_clock(&c);
     int minute = c.hour * 60 + c.min;
+    if (weather_news() != shown_news) { // only that card, unless another one changed too
+        shown_news = weather_news();
+        for (int i = page * PAGE; i < page_end(); i++) if (cards[shown[i]].app == WEATHER) {
+            if (changed >= 0 && changed != i) shown_minute = -1;
+            changed = i;
+        }
+    }
     int only = !force && minute == shown_minute ? changed : -1;
     if (!force && minute == shown_minute && only < 0) return 0;
     changed = -1;
@@ -149,6 +156,7 @@ static int draw(uint64_t now, int force) {
     for (int i = page * PAGE; i < page_end(); i++) {
         if (only >= 0 && i != only) continue;
         int x = card_x(i), y = card_y(i), in = i == pressed ? 8 : 0;
+        if (cards[shown[i]].app == WEATHER && weather_card(x, y, CW, CH, in, i == pressed ? 215 : 255)) continue;
         gfx_round(x + in, y + in, CW - 2 * in, CH - 2 * in, 44, cards[shown[i]].color, i == pressed ? 215 : 255);
         icon(cards[shown[i]].app, x + CW / 2, y + 102);
         gfx_text(F_DATE, x + CW / 2, y + 238, CENTER, cards[shown[i]].name, 0xffffff, 255);

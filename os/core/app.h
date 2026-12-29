@@ -27,6 +27,8 @@ void app_touch(int type, int x, int y, uint64_t now);
 void app_line(const char *line); // one line of text from the PC bridge
 void weather_line(const char *line);
 int weather_place(const char *text); // latitude, longitude and name: where the frame is. 0 if that is not a place
+int weather_news(void); // another number after each change
+int weather_card(int x, int y, int w, int h, int in, int alpha); // on the home screen. 0 if there is nothing to show
 void weather_poll(uint64_t now, int calm);
 void code_line(const char *line);
 void weather_icon(float cx, float cy, float s, int code, int day);

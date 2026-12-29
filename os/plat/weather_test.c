@@ -66,6 +66,31 @@ void test_weather(const char *dir, uint64_t now) {
     forecast(1798565400, -25200, 144), REPLY(200); // summer time
     CHECK(host_zone == -25200 && w.h[0].hour == 10);
 
+    // The card on the home screen, in all kinds of weather. New weather redraws only the card.
+    static const struct { int code, day, temp, later; const char *name; } kinds[] = {{0, 1, 75, 0, "sun"}, {0, 0, 41, 61, "night"}, {2, 1, 102, 95, "partly"}, {3, 1, 44, 61, "cloud"},
+        {45, 1, 39, 0, "fog"}, {63, 1, 48, 3, "rain"}, {73, 1, -12, 73, "snow"}, {95, 0, 60, 2, "storm"}};
+    Weather keep = w;
+    host_utc = (uint32_t)w.when + 60;
+    app_start(HOME, now), app_draw(now);
+    for (int i = 0; i < 8; i++) {
+        char name[30];
+        static uint32_t was[W * H];
+        w.code = kinds[i].code, w.day = kinds[i].day, w.now = kinds[i].temp;
+        for (int k = 0; k < HOURS; k++) w.h[k].code = k < 5 ? w.code : kinds[i].later, w.h[k].hour = (9 + k) % 24;
+        news++;
+        CHECK(app_draw(now) == 1 && gfx_right - gfx_left == 285 && app_draw(now) == 0);
+        memcpy(was, gfx_px, sizeof was);
+        app_redraw(), app_draw(now);
+        CHECK(!memcmp(was, gfx_px, sizeof was));
+        sprintf(name, "tile_%s", kinds[i].name), shot(dir, name);
+    }
+    char line[24];
+    CHECK(!strcmp(next_change(line), "Dry at 2 PM"));
+    w = keep, news++, host_utc += 8 * 3600, next_at = now + 1;
+    app_redraw(), app_draw(now), shot(dir, "tile_old");
+    CHECK(!weather_card(0, 0, 285, 268, 0, 255));
+    host_utc = 1798565400, app_start(WEATHER, now), next_at = now + 1799000000, app_draw(now);
+
     // No connection, half an answer, and an old forecast.
     Weather good = w;
     host_utc += 5 * 3600, STEP(.1), shot(dir, "weather_old");

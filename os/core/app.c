@@ -1,5 +1,6 @@
 #include "app.h"
 #include "gfx.h"
+#include "hub.h"
 
 static const App *const apps[] = {&home_app, &clock_app, &g2048_app, &weather_app, &monitor_app, &code_app, &settings_app, &web_app};
 const char *const app_names[APPS] = {"home", "clock", "2048", "weather", "monitor", "code", "settings", "web"};
@@ -46,7 +47,7 @@ void app_line(const char *s) {
 }
 
 void app_redraw(void) { force = 1; }
-int app_secret(void) { return cur == SETTINGS && settings_secret(); }
+int app_secret(void) { return (cur == SETTINGS && settings_secret()) || (cur == CODE && code_secret()); }
 
 static struct { int x, y, w, h; } parts[6];
 static int nparts, whole;
@@ -114,6 +115,7 @@ void app_touch(int type, int x, int y, uint64_t now) {
 }
 
 int app_draw(uint64_t now) {
+    hub_poll(now, cur == CODE);
     if (next >= 0) app_start(next, now);
     int f = force;
     gfx_clip(0, 0, W, H);

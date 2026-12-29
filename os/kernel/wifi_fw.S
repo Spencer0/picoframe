@@ -5,6 +5,8 @@
 wifi_fw:
 #ifdef VIRT
     .fill 65141, 1, 0x5a
+#elif defined(PUBLIC)
+    .fill 65141, 1, 0
 #else
     .incbin "build/wifi_fw.bin"
 #endif

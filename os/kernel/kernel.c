@@ -357,6 +357,29 @@ static void leave(const char *why) {
     restart(leave_to);
 }
 
+// Starts another version of this kernel. One that was built on GitHub lacks the makers' programs for
+// the touch and Wi-Fi chips, which are not ours to publish, so it gets a copy of those we run with.
+const char *plat_run(const void *system, int n) {
+    enum { SIZE = 11, MARK = 12, TIME = 13, BLOBS = 14 };
+    const uint32_t *mine = (const uint32_t *)_start;
+    uint32_t *h = (uint32_t *)LOAD_AT;
+    if (n < 0x100 || n > LOAD_MAX || n & 3) return "What came is not a system.";
+    if (system != h) memcpy(h, system, (size_t)n);
+    if (h[9] != 0x016f2818 || h[MARK] != mine[MARK] || h[SIZE] != (uint32_t)n - 4) return "What came is not a system.";
+    if (crc32(h, h[SIZE]) != h[h[SIZE] / 4]) return "The new system is damaged.";
+    for (int i = BLOBS; i < BLOBS + 4; i += 2) {
+        uint8_t *to = (uint8_t *)h + h[i];
+        if (h[i + 1] != mine[i + 1] || h[i] > h[SIZE] || h[SIZE] - h[i] < h[i + 1]) return "The new system does not fit this frame.";
+        uint32_t k = 0;
+        while (k < h[i + 1] && !to[k]) k++;
+        if (k == h[i + 1]) memcpy(to, _start + mine[i], h[i + 1]);
+    }
+    h[TIME] = seconds() + 1;
+    klog("a new system, %u bytes", n);
+    leave_soon(TO_LOADED);
+    return 0;
+}
+
 // For trying the network from the PC: adb shell get URL fetches a page and logs what comes.
 static int fetching;
 static uint64_t fetch_at;
@@ -534,6 +557,9 @@ void kmain(uint32_t *boot) {
     for (uint32_t i = 0; i < LOG_SIZE; i += 4) *(volatile uint32_t *)(LOG_AT + i) = 0;
     description = boot[2];
     klog("picoframe kernel");
+#ifdef VIRT
+    arith_check();
+#endif
     klog("r0 %x machine %x hardware description %x", boot[0], boot[1], boot[2]);
     klog("cpsr %x sctlr %x, came from %x", boot[3], boot[4], boot[5]);
 

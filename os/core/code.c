@@ -1,7 +1,8 @@
-// A touch front end for a coding agent. The agent runs on the PC: this only sends
-// what you type and shows what comes back, through the bridge.
+// A touch front end for a coding agent. The agent runs elsewhere: this only sends what you type and
+// shows what comes back. With a key to GitHub it goes there (hub.c), otherwise to the PC's bridge.
 #include "app.h"
 #include "gfx.h"
+#include "hub.h"
 #include "plat.h"
 
 enum { COLS = 84, LINES = 600, LINE_H = 32, TEXT_MAX = 400 };
@@ -12,8 +13,8 @@ static char text[TEXT_MAX + 1], status[48];
 static int len, busy, keyboard, was_linked;
 static int drag_y, drag_scroll, dragging, down_btn, typing;
 
-static const char *const ideas[3] = {"Make a small web page game", "Write a Python script that renames photos by date",
-                                     "Explain the files in this folder"};
+static const char *const ideas[3] = {"Add a snake game to the home screen", "Make the clock show the moon phase",
+                                     "Add a drawing app with a few colors"};
 
 static int text_top(void) { return 136; }
 static int box_y(void) { return keyboard ? 368 : 716; }
@@ -67,11 +68,17 @@ void code_line(const char *s) {
 
 static void send(void) {
     if (!len || busy) return;
+    if (hub_ready()) {
+        push('U', text);
+        hub_ask(text);
+        text[len = 0] = 0, keyboard = 0, scroll = 0;
+        return;
+    }
     char msg[TEXT_MAX + 8] = "ASK ";
     __builtin_memcpy(msg + 4, text, len + 1);
     scroll = 0;
     if (!plat_send(msg)) {
-        push('E', "The PC bridge is not connected.");
+        push('E', "Nobody to ask: connect GitHub, or the PC.");
         return;
     }
     push('U', text);
@@ -79,6 +86,48 @@ static void send(void) {
     keyboard = 0;
     busy = 1;
     set_status("Sending");
+}
+
+// The key to GitHub, typed once. It never shows up in the log.
+enum { KEY_MAX = 199, CONNECT_X = 860, CONNECT_W = 190 };
+static int asking_key, key_len;
+static char key[KEY_MAX + 1];
+
+int code_secret(void) { return asking_key; }
+
+static void end_key(int use) {
+    if (use) hub_key(key), hub_open();
+    volatile char *p = key;
+    for (int i = 0; i <= KEY_MAX; i++) p[i] = 0;
+    asking_key = key_len = 0;
+    redraw_all();
+}
+
+static void key_press(int code) {
+    if (code == K_HIDE) return end_key(0);
+    if (code == K_SEND) { if (key_len > 20) end_key(1); return; }
+    if (code == K_BACK && key_len) key[--key_len] = 0;
+    else if (code > 32 && key_len < KEY_MAX) key[key_len++] = (char)code, key[key_len] = 0;
+    else return;
+    redraw(24, 320, W - 48, 80);
+}
+
+static int draw_key(uint64_t now, int force) {
+    if (keys_repeat(now)) key_press(K_BACK);
+    if (!redraw_next(force)) return 0;
+    gfx_gradient(0x1a1428, 0x100c1a);
+    draw_home_button(255, 0);
+    gfx_text(F_DATE, 150, 88, LEFT, "Connect GitHub", 0xffffff, 255);
+    gfx_text(F_SMALL, 50, 170, LEFT, "Claude then works on this system in your repository, without a PC:", 0xcfc6e6, 255);
+    gfx_text(F_SMALL, 50, 206, LEFT, hub_repo_name(), 0xc9a6ff, 255);
+    gfx_text(F_SMALL, 50, 242, LEFT, "Type a fine-grained access token for only that repository. docs/CLAUDE_ON_GITHUB.md", 0xcfc6e6, 255);
+    gfx_text(F_SMALL, 50, 278, LEFT, "in it says how to make one, and how to send it over USB instead of typing.", 0xcfc6e6, 255);
+    gfx_round(24, 320, W - 48, 70, 22, 0xffffff, 40);
+    const char *p = key_len > 78 ? key + key_len - 78 : key; // shown: nobody types this many letters blind
+    int x = gfx_text(F_MONO, 52, 364, LEFT, p, 0xffffff, 255);
+    gfx_fill(x + 3, 336, 3, 38, 0xc9a6ff, 255);
+    keys_draw("Keep", "Cancel", 0x8a4fd8, 0xb79cf0, key_len <= 20);
+    return 1;
 }
 
 static void press(int code) { // typing changes little, so only that is drawn
@@ -99,7 +148,8 @@ static void press(int code) { // typing changes little, so only that is drawn
 static void open(uint64_t now) {
     (void)now;
     keys_reset();
-    typing = dragging = down_btn = 0;
+    typing = dragging = down_btn = asking_key = 0;
+    hub_open();
     redraw_all();
 }
 
@@ -111,6 +161,11 @@ static int idea_at(int x, int y) {
 }
 
 static void touch(int type, int x, int y, uint64_t now) {
+    if (asking_key) {
+        if (type == DOWN && y >= KB_Y - 6) key_press(keys_down(x, y, now));
+        if (type == UP) keys_up();
+        return;
+    }
     if (type == DOWN) {
         typing = dragging = down_btn = 0;
         if (keyboard && y >= KB_Y - 6) {
@@ -119,6 +174,7 @@ static void touch(int type, int x, int y, uint64_t now) {
             if (code) press(code);
             return;
         } else if (hits(x, y, 1060, 20, 200, 90)) down_btn = 1;
+        else if (!busy && hits(x, y, CONNECT_X - 10, 20, CONNECT_W + 10, 90)) down_btn = 2;
         else if (y > box_y() - 8) keyboard = 1;
         else {
             dragging = 1;
@@ -146,10 +202,15 @@ static void touch(int type, int x, int y, uint64_t now) {
             text[len] = 0;
             keyboard = 1;
         }
-        if (down_btn && hits(x, y, 1060, 20, 200, 90)) {
-            if (busy) plat_send("STOP");
+        if (down_btn == 2 && hits(x, y, CONNECT_X - 10, 20, CONNECT_W + 10, 90)) {
+            if (hub_ready()) hub_latest();
+            else asking_key = 1, keys_reset();
+        }
+        if (down_btn == 1 && hits(x, y, 1060, 20, 200, 90)) {
+            if (busy) hub_ready() ? hub_stop() : (void)plat_send("STOP");
             else {
-                plat_send("NEW");
+                if (hub_ready()) hub_new();
+                else plat_send("NEW");
                 nlines = scroll = 0;
                 set_status("");
             }
@@ -160,8 +221,9 @@ static void touch(int type, int x, int y, uint64_t now) {
 }
 
 static int draw(uint64_t now, int force) {
+    if (asking_key) return draw_key(now, force);
     if (keys_repeat(now)) press(K_BACK);
-    int link = plat_link();
+    int link = hub_ready() ? 2 : plat_link();
     if (link != was_linked) {
         was_linked = link;
         redraw_all();
@@ -176,12 +238,16 @@ static int draw(uint64_t now, int force) {
     gfx_gradient(0x1a1428, 0x100c1a);
     draw_home_button(255, 0);
     gfx_text(F_DATE, 150, 88, LEFT, "Code", 0xffffff, 255);
-    const char *st = !link ? "PC not connected" : status[0] ? status : "Ready";
+    const char *st = !link ? "Not connected" : status[0] ? status : link == 2 ? "Ready, through GitHub" : "Ready, through the PC";
     gfx_round(310, 58, 18, 18, 9, !link ? 0xe85a5a : busy ? 0xf2b632 : 0x3ddc97, 255);
     gfx_text(F_UI, 342, 79, LEFT, st, 0xcfc6e6, 255);
     if (busy || nlines) {
         gfx_round(1070, 28, 180, 76, 24, busy ? 0xc23b4e : 0x3a3357, down_btn ? 180 : 255);
         gfx_text(F_UI, 1160, 78, CENTER, busy ? "Stop" : "New chat", 0xffffff, 255);
+    }
+    if (!busy && link != 1) {
+        gfx_round(CONNECT_X, 28, CONNECT_W, 76, 24, 0x3a3357, down_btn == 2 ? 180 : 255);
+        gfx_text(F_UI, CONNECT_X + CONNECT_W / 2, 78, CENTER, link ? "Update" : "Connect", 0xffffff, 255);
     }
 
     if (!nlines && !keyboard) {

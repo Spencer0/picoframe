@@ -54,6 +54,9 @@ void touch_poll(void);  // call as often as possible; reports through on_touch
 int tilt_read(int *up); // 1 if it has a new reading: 1000 upright, -1000 upside down
 void on_touch(int type, int x, int y, uint64_t t); // as if the frame stands upright; t: when we first knew
 void bus_scan(void);
+#ifdef VIRT
+void arith_check(void);
+#endif
 void dump(const char *name, uint32_t base, int bytes);
 
 // store.c: the storage chip, and plat_load and plat_save

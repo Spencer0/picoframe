@@ -6,6 +6,7 @@
 //   adb push FILE .../bridge.key, adb reverse             what bridge/bridge.py does
 // The controller is a Synopsys DWC2, fed by hand without its DMA. Nothing here ever waits.
 #include "hw.h"
+#include "../core/hub.h"
 #include "../core/app.h"
 #include "../core/gfx.h"
 #include "../core/plat.h"
@@ -159,9 +160,8 @@ static void load_data(const uint8_t *p, uint32_t n) {
     loaded += n;
     const uint32_t *h = (const uint32_t *)LOAD_AT;
     if (loaded < 0x40 || loaded != h[11] + 4) return;
-    int good = h[9] == 0x016f2818 && h[12] == A('F', 'R', 'O', 'S') && crc32(h, h[11]) == h[h[11] / 4];
-    klog("usb: new kernel, %u bytes, %s", h[11], good ? "good" : "DAMAGED");
-    if (good) leave_soon(TO_LOADED);
+    const char *why = plat_run(h, (int)loaded);
+    if (why) klog("usb: %s", why);
 }
 
 static void command(Stream *s, const char *c) {
@@ -179,12 +179,14 @@ static void command(Stream *s, const char *c) {
         say_text(s, "ok\n");
     } else if (after(c, "linux")) say_text(s, "starting Linux\n"), leave_soon(TO_LINUX);
     else if (after(c, "again")) say_text(s, "starting our kernel again\n"), leave_soon(TO_OURS);
+    else if ((t = after(c, "github "))) hub_key(t), say_text(s, "kept\n");
+    else if ((t = after(c, "repo "))) hub_repo(t), say_text(s, "kept\n");
     else if ((t = after(c, "get "))) fetch(t), say_text(s, "see the log\n");
     else if (after(c, "wifi")) {
         const char *text = wifi_report(!!after(c, "wifi scan"));
         s->from = (const uint8_t *)text, s->left = strlen(text);
     }
-    else if (!after(c, "chmod")) say_text(s, "This is picoframe. It knows: log, shot, touch X Y, linux, again, wifi, wifi scan, get URL\n");
+    else if (!after(c, "chmod")) say_text(s, "This is picoframe. It knows: log, shot, touch X Y, linux, again, wifi, wifi scan, get URL, github KEY, repo OWNER/NAME\n");
 }
 
 static void opened(const char *what, uint32_t remote) {

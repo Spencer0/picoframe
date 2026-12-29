@@ -1,0 +1,54 @@
+# Changing the frame from the frame, without a PC
+
+Type a request in the Code app. It becomes an issue in your repository, Claude Code works on it
+there with your own subscription, and a few minutes later the frame fetches the new system and
+starts it. No API key, and no PC.
+
+    frame: Code app  ->  GitHub issue  ->  Claude Code (.github/workflows/frame.yml)
+         ^                                        |  changes os/, builds, commits
+         |                                        v
+      starts it from memory  <-  kernel.bin on the branch frame-build, and a comment READY
+
+## Once, to connect it
+
+1. **Claude to the repository.** On the PC, `claude setup-token` signs in and prints a token. In the
+   repository on GitHub: Settings, Secrets and variables, Actions, New repository secret. Name
+   `CLAUDE_CODE_OAUTH_TOKEN`, and the token as its value.
+2. **Workflows may write.** Settings, Actions, General, Workflow permissions: "Read and write".
+3. **The frame to GitHub.** GitHub, your own Settings, Developer settings, Fine-grained tokens, Generate
+   new token. Only this repository, with Issues: read and write, Contents: read, and Actions: read and
+   write (only for the Stop button). The frame must have it: Code app, Connect, and type it. Or over USB,
+   which is easier but leaves it in the shell's history: `adb shell github TOKEN`. An empty one,
+   `adb shell github ""`, forgets it. Another repository: `adb shell repo OWNER/NAME`.
+
+The frame keeps the token in its own storage, unencrypted: someone who takes the frame apart can read
+it. It only opens this one repository. Take it back on GitHub at any time.
+
+## In use
+
+- A new system runs **from memory**. After losing power the frame starts the one in its slot; the
+  Update button in the Code app fetches the newest again. `loop/fr.ps1 kernel` makes one permanent.
+- One that hangs is restarted within half a minute, into Linux. One with a mistake that still runs:
+  switch the frame off and on.
+- It restarts into a new system only while the Code app is open.
+- Only the owner's requests count, both in the workflow and on the frame. Requests and answers in a
+  public repository can be read by everyone.
+- The makers' programs for the touch and Wi-Fi chips are not ours to publish. A system built on GitHub
+  has empty room for them, and the running system fills it with its own copy (plat_run in kernel.c).
+
+## For Claude
+
+You run on GitHub, not on Spencer's PC: there is no frame here, so `try`, `shot`, `touch`, `log` and
+the emulator do not work. Of docs/AGENT.md, "Where things are" and what follows it applies. What works:
+
+    python3 -I tools-src/mkkernel.py public     build. Must succeed, without warnings
+    python3 -I tools-src/pctest.py              the tests, and pictures of screens in build/hostout/*.png
+
+- Look at your app before you finish: have os/plat/host.c open it, touch it and `shot()` it, and Read
+  the picture. Add a check or two there for what could go wrong. If the home screen's cards move, the
+  positions in host.c and in the script in os/kernel/model.c must follow.
+- Leave os/kernel/ alone unless that is what was asked for. Never touch os/kernel/store.c, the updating
+  (hub.c, plat_run) or the watchdog in passing: a mistake there needs a PC to repair.
+- Write your answer to build/say.txt: plain ASCII, at most five short lines of 80 letters, no markdown.
+  The first line says what is new. It becomes the title of the commit, and is what the person reads.
+- Only files in os/, docs/ and tools-src/ are kept. If the request is a question, just answer it.

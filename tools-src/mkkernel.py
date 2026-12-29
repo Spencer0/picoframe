@@ -3,6 +3,8 @@
   python -I tools-src/mkkernel.py          build/kernel.img, an image for the recovery slot
   python -I tools-src/mkkernel.py try      send it to our running kernel, which starts it
                                            from memory: nothing is written to the frame
+  python -I tools-src/mkkernel.py public   build/kernel.bin, a kernel for the frame to fetch itself.
+                                           Needs only clang, lld and llvm: GitHub builds it so
   python -I tools-src/mkkernel.py test     run it in the Android SDK's emulator, against
                                            os/kernel/model.c, which plays the frame's chips
   python -I tools-src/mkkernel.py test 10 11    only these; the numbers are in os/kernel/hw.h
@@ -28,41 +30,59 @@ sys.path.insert(0, HERE)
 import mkboot  # noqa: E402
 
 ROOT = os.path.dirname(HERE)
-SDK = os.path.join(os.environ["LOCALAPPDATA"], "Android", "Sdk")
+SDK = os.path.join(os.environ.get("LOCALAPPDATA", ""), "Android", "Sdk")
 BIN = os.path.join(SDK, "ndk", "26.3.11579264", "toolchains", "llvm", "prebuilt", "windows-x86_64", "bin")
 OUT = os.path.join(ROOT, "build", "kernel")
 TRY = os.path.join(OUT, "try.bin")
-LOW = subprocess.BELOW_NORMAL_PRIORITY_CLASS
+LOW = getattr(subprocess, "BELOW_NORMAL_PRIORITY_CLASS", 0)
+PUBLIC = sys.argv[1:2] == ["public"]
+
+
+def tool(name):
+    """From the Android tools, or for a public build whatever clang this machine has."""
+    return shutil.which(name) or sys.exit("%s is needed: apt-get install clang lld llvm" % name) if PUBLIC else os.path.join(BIN, name + ".exe")
 
 
 def compile_kernel(name, *flags, at):
-    if not os.path.exists(os.path.join(ROOT, "build", "touch_fw.bin")):
+    if not PUBLIC and not os.path.exists(os.path.join(ROOT, "build", "touch_fw.bin")):
         subprocess.run([sys.executable, "-I", os.path.join(HERE, "touchfw.py")], check=True)
-    if not os.path.exists(os.path.join(ROOT, "build", "wifi_fw.bin")):
+    if not PUBLIC and not os.path.exists(os.path.join(ROOT, "build", "wifi_fw.bin")):
         subprocess.run([sys.executable, "-I", os.path.join(HERE, "wififw.py")], check=True)
-    rt = glob.glob(os.path.join(BIN, "..", "lib", "clang", "*", "lib", "linux", "libclang_rt.builtins-arm-android.a"))[0]
     src = [p for d, e in (("kernel", "S"), ("kernel", "c"), ("core", "c"), ("core", "S")) for p in glob.glob("os/%s/*.%s" % (d, e), root_dir=ROOT)]
     out = os.path.join(OUT, name)
-    subprocess.run([os.path.join(BIN, "clang.exe"), "--target=armv7a-none-eabihf", "-mcpu=cortex-a7", "-mfpu=neon-vfpv4",
+    subprocess.run([tool("clang"), "--target=armv7a-none-eabihf", "-mcpu=cortex-a7", "-mfpu=neon-vfpv4",
                     "-mfloat-abi=hard", "-marm", "-O3", "-g", "-Wall", "-Wextra", "-ffreestanding", "-mno-unaligned-access",
                     "-fno-builtin-memcpy", "-fno-builtin-memset", *flags, "-Ios/core", "-nostdlib", "-fuse-ld=lld",
-                    "-Wl,-T,os/kernel/kernel.ld", "-Wl,--defsym=LINK_AT=%#x" % at, "-Wl,--no-warn-mismatch", "-o", out, *src, rt],
+                    "-Wl,-T,os/kernel/kernel.ld", "-Wl,--defsym=LINK_AT=%#x" % at, "-Wl,--no-warn-mismatch", "-o", out, *src],
                    cwd=ROOT, check=True, creationflags=LOW)
     return out
 
 
-def image():
-    elf = compile_kernel("frame.elf", at=0x70000000)
-    raw = os.path.join(OUT, "frame.bin")
-    subprocess.run([os.path.join(BIN, "llvm-objcopy.exe"), "-O", "binary", elf, raw], check=True)
+def flat(name, *flags):
+    elf = compile_kernel(name + ".elf", *flags, at=0x70000000)
+    raw = os.path.join(OUT, name + ".bin")
+    subprocess.run([tool("llvm-objcopy"), "-O", "binary", elf, raw], check=True)
     with open(raw, "rb") as f:
         k = bytearray(f.read())
     if k[0x24:0x28] != bytes.fromhex("18286f01") or k[0x30:0x34] != b"FROS" or len(k) != struct.unpack("<I", k[0x2C:0x30])[0]:
         sys.exit("The kernel's header is not where it should be.")
+    return k + bytes(-len(k) % 4)
+
+
+def public():
+    """For the frame to fetch: without the makers' programs for its chips, which it adds itself."""
+    k = flat("public", "-DPUBLIC")
+    out = os.path.join(ROOT, "build", "kernel.bin")
+    with open(out, "wb") as f:
+        f.write(k + struct.pack("<I", zlib.crc32(k)))
+    print("build/kernel.bin: %.2f MB" % (len(k) / 1e6))
+
+
+def image():
+    k = flat("frame")
     # The frame has no clock chip. Allow for the time from here to the first picture.
     now = datetime.datetime.now() + datetime.timedelta(seconds=40)
     struct.pack_into("<I", k, 0x34, int(now.replace(tzinfo=datetime.timezone.utc).timestamp()))
-    k += bytes(-len(k) % 4)
     with open(TRY, "wb") as f:
         f.write(k + struct.pack("<I", zlib.crc32(k)))
     with open(mkboot.STOCK, "rb") as f:
@@ -96,7 +116,7 @@ def shot():
     print(out)
 
 
-def try_it():
+def try_it(what=TRY):
     image()
     adb = ADB
 
@@ -192,7 +212,7 @@ def saved(where):
 
 def test():
     left, ready = "MODEL: restart into the working OS", "storage: ready"
-    full = ["touch check 0000005a", "id 00000013: ok, try ", "screen turned upside down", "screen turned upright", "asked to stop",
+    full = ["arithmetic: 0 wrong", "touch check 0000005a", "id 00000013: ok, try ", "screen turned upside down", "screen turned upright", "asked to stop",
             "processor clock raised, supply 1252 mV", ready, "storage: saved copy", left]
     # Runs in one group follow each other on the same storage chip, as after switching off and on.
     groups = [
@@ -206,7 +226,7 @@ def test():
         [("other data in our storage area", 6, ["storage: something else is in our area", "asked to stop", left])],
         [("a test run the PC asked for", 8, ["test run: going back after 5 s", "test run over", "speed left alone", "bus: 2 answered", " 0 different", left])],
         [("a PC on the USB cable", 9, ["usb: plugged in, high speed", "usb: adb connected", "down 200,350", "got the bridge's key",
-                                      "bridge connected", "clock moved by", "the PC asked, going back to our kernel", "MODEL: restart into our kernel",
+                                      "bridge connected", "the PC asked, going back to our kernel", "MODEL: restart into our kernel",
                                       "done with the kernel it sent"])],
         [("a wrong password", 12, ["wifi: Wrong password", "asked to stop", left])],
         [("Wi-Fi", 10, ["wifi: connected", "net: address 10.0.0.77, router 10.0.0.1", "MODEL: our router told where it is", "new key for the group", "MODEL: our router got its answer",
@@ -256,6 +276,8 @@ def test():
                     missing.append("the network on the chip, found %s" % list(items))
                 if n == 10 and log.count("wifi: connected") < 2:
                     missing.append("connecting twice")
+            if n == 9 and "clock moved" in log:
+                missing.append("handing the time to the new kernel")
             if n == 6 and seq:
                 missing.append("leaving other data alone")
             before = seq, items
@@ -277,7 +299,7 @@ if what == "log":
     print(ask("shell", "log").decode("ascii", "replace"))
 elif what == "touch" and len(sys.argv) == 4:
     print(ask("shell", "touch %d %d" % (int(sys.argv[2]), int(sys.argv[3]))).decode().strip())
-elif what in ("", "test", "try", "shot"):
-    {"": image, "test": test, "try": try_it, "shot": shot}[what]()
+elif what in ("", "test", "try", "shot", "public"):
+    {"": image, "public": public, "test": test, "try": try_it, "shot": shot}[what]()
 else:
     sys.exit(__doc__)

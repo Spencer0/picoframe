@@ -23,6 +23,9 @@ build_time:
 #else
     .word 0                     // the packer writes the local time here
 #endif
+    // Where the makers' programs for the touch and Wi-Fi chips are. A system built on GitHub has room
+    // for them but not the programs themselves: see plat_run in kernel.c.
+    .word touch_fw - _start, touch_fw_end - touch_fw, wifi_fw - _start, 65141
 
 reset:
     mov r8, r0
@@ -209,5 +212,9 @@ vectors:
     .balign 4
     .global touch_fw, touch_fw_end
 touch_fw:
+#ifdef PUBLIC
+    .fill 19932, 1, 0
+#else
     .incbin "build/touch_fw.bin"  // from tools-src/touchfw.py
+#endif
 touch_fw_end:

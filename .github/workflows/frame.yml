@@ -1,0 +1,94 @@
+# Claude, asked from the frame itself. See docs/CLAUDE_ON_GITHUB.md.
+#
+# A request typed on the frame is an issue here, or a comment on one. Claude Code changes the system,
+# this builds it, and the frame, which watches the comments, fetches the result and starts it.
+name: Frame
+
+on:
+  issues:
+    types: [opened]
+  issue_comment:
+    types: [created]
+
+permissions:
+  contents: write
+  issues: write
+
+concurrency:
+  group: frame # one after the other: they all change the same files
+
+jobs:
+  frame:
+    # Anyone can open an issue in a public repository. Only its owner is listened to.
+    if: >-
+      github.event.sender.login == github.repository_owner &&
+      github.event.issue.user.login == github.repository_owner &&
+      startsWith(github.event.issue.title, 'Frame: ') && !github.event.issue.pull_request
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    env:
+      GH_TOKEN: ${{ github.token }}
+      ISSUE: ${{ github.event.issue.number }}
+      REPO: ${{ github.repository }}
+      OWNER: ${{ github.repository_owner }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+
+      - name: Get ready
+        run: |
+          gh issue comment "$ISSUE" --repo "$REPO" --body "Claude has started."
+          sudo apt-get update -qq
+          sudo apt-get install -qq -y clang lld llvm python3-pil > /dev/null
+          mkdir -p build
+          {
+            gh api "repos/$REPO/issues/$ISSUE" --jq '"PERSON: " + .body'
+            gh api --paginate "repos/$REPO/issues/$ISSUE/comments?per_page=100" |
+              jq -r --arg owner "$OWNER" '.[] | if .user.login == $owner then "PERSON: " + .body
+                elif .user.login == "github-actions[bot]" then "YOU: " + .body else empty end'
+          } > build/talk.txt
+
+      - name: Claude
+        id: claude
+        uses: anthropics/claude-code-action@v1
+        with:
+          claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          github_token: ${{ github.token }}
+          prompt: |
+            You are asked for something from the touch screen of the photo frame that runs this system.
+            Read docs/CLAUDE_ON_GITHUB.md, the part for Claude, and docs/AGENT.md. The conversation is in
+            build/talk.txt; do what its last PERSON line asks. Do not commit. Put your answer in
+            build/say.txt.
+          claude_args: |
+            --permission-mode default
+            --max-turns 200
+            --allowedTools "Read,Edit,Write,Glob,Grep,Bash(python3 -I tools-src/mkkernel.py public),Bash(python3 -I tools-src/pctest.py),Bash(git diff:*),Bash(git log:*),Bash(git status)"
+
+      - name: Build it and hand it over
+        run: |
+          rm -f build/kernel.bin
+          say=$(head -c 3000 build/say.txt 2>/dev/null || echo "Done.")
+          git add -A os docs tools-src
+          if git diff --cached --quiet; then
+            gh issue comment "$ISSUE" --repo "$REPO" --body "DONE
+          $say"
+            exit 0
+          fi
+          python3 -I tools-src/mkkernel.py public
+          git config user.name "Claude on the frame"
+          git config user.email "noreply@anthropic.com"
+          printf '%s\n\nAsked from the frame, issue %s.\n' "$(head -n 1 build/say.txt 2>/dev/null | head -c 70 || true)" "$ISSUE" | git commit -q -F -
+          git push -q origin HEAD
+          # The system goes on a branch of its own with one commit, so that old ones do not pile up.
+          blob=$(git hash-object -w build/kernel.bin)
+          tree=$(printf '100644 blob %s\tkernel.bin\n' "$blob" | git mktree)
+          git push -q -f origin "$(git commit-tree "$tree" -m "The system of $(git rev-parse --short HEAD)"):refs/heads/frame-build"
+          gh issue comment "$ISSUE" --repo "$REPO" --body "READY
+          $say"
+
+      - name: Say that it went wrong
+        if: failure()
+        run: |
+          gh issue comment "$ISSUE" --repo "$REPO" --body "FAILED
+          That did not work out, and nothing was changed on the frame. The log is under Actions on GitHub."

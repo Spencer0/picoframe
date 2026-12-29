@@ -3,8 +3,9 @@
 #include "plat.h"
 #include "tls.h"
 
-enum { BODY = 2 << 20, HEADS = 16384 };
-char http_body[BODY + 1], http_url[512], http_type[64];
+enum { BODY = 6 << 20, HEADS = 16384 };
+_Alignas(8) char http_body[BODY + 1];
+char http_url[512], http_type[64];
 int http_size, http_status;
 const char *http_why = "";
 
@@ -134,6 +135,7 @@ int http_ask(const char *m, const char *url, const Head *more, int count, const 
     return id;
 }
 
+int http_idle(void) { return !busy; }
 int http_get(const char *url) { return http_ask("GET", url, 0, 0, 0, 0); }
 
 static const char *header(const char *name) { // its value, up to the end of the line

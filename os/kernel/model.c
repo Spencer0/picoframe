@@ -71,7 +71,7 @@ static void play(void) {
 
 // ---- touch chip and motion sensor
 
-extern const uint8_t touch_fw[];
+extern const uint8_t touch_fw[], wifi_fw[];
 static uint8_t pages[256][128], motion[256];
 static int reg, page_no, halted = 1, reset_seen, clears;
 
@@ -305,6 +305,7 @@ static void pc_file(uint32_t id) { // the next piece of the kernel to start: the
         file_n = h < 0 ? 0 : 0x400000 - (uint32_t)host(6, read);
         host(2, &h);
         NEED(file_n > 1000000);
+        for (int i = 14; i < 18; i += 2) memset(f + ((uint32_t *)f)[i], 0, ((uint32_t *)f)[i + 1]); // as built on GitHub
         uint32_t sum = crc32(f, file_n);
         memcpy(f + file_n, &sum, 4);
         file_n += 4;
@@ -348,7 +349,7 @@ static void pc_heard(const uint32_t *m, const char *b) { // one whole message fr
         static const char hi[] = "OK\nTM 1900000000 -3600\nAI Ready\n";
         pc_msg("WRTE", 100, m[1], hi, sizeof hi - 1);
     }
-    if (is(m, "OKAY") && m[2] == 100 && phase == 8) phase++, klog("MODEL: the PC is done with %s", LIFE ? "the kernel it sent" : "the first kernel"), pc_open(6, LIFE ? "reboot:recovery" : "exec:run");
+    if (is(m, "OKAY") && m[2] == 100 && phase == 8) phase++, klog("MODEL: the PC is done with %s", !LIFE ? "the first kernel" : touch_fw[0] == 2 && wifi_fw[0] == 0x5a && wifi_fw[65140] == 0x5a ? "the kernel it sent" : "a kernel without its chips' programs"), pc_open(6, LIFE ? "reboot:recovery" : "exec:run");
     if (is(m, "OKAY") && m[2] == 6 && !LIFE) pc_file(m[1]);
 }
 

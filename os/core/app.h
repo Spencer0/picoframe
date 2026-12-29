@@ -25,6 +25,7 @@ void weather_icon(float cx, float cy, float s, int code, int day);
 int app_tilt(int up, uint64_t now); // up: -1000 to 1000, gravity along the screen. 1 when upside down
 int app_secret(void); // 1 while a password is being typed: keep touches out of the log
 int settings_secret(void);
+int code_secret(void);
 void app_redraw(void);              // draw everything next time
 int app_draw(uint64_t now); // times are microseconds from any fixed point
 

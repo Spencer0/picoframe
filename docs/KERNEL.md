@@ -23,8 +23,8 @@ watchdog. `kernel` replaces the spare copy of the working OS; `install` puts it 
 | --- | --- |
 | Screen, touch, opening apps, the report screen | seen working on the frame |
 | Turning over, power button, watchdog, crash screen | only tested in the emulator, against a model of the chips |
-| Storage | none: scores last until power is off |
-| Clock | starts from the time the image was built, as the frame has no clock chip |
+| Storage | saves scores and settings. Only tested in the emulator |
+| Clock | the last time saved, or when the image was built if later. Loses the time spent switched off |
 | USB | none, so no bridge: Weather and Code show "not connected" |
 | Wi-Fi | none. The chip is a Rockchip RK915: needs the maker's firmware, an SDIO driver, WPA and TCP/IP |
 | Other three cores, processor speed | not used; it runs at whatever speed U-Boot leaves |
@@ -36,6 +36,19 @@ Its speeds mean nothing for the frame.
 For Wi-Fi, the `system` backup names everything the chip is loaded with (`rk915_fw.bin`, `rk915_patch.bin`,
 `rk915_cal.bin`) and holds the maker's driver, `rk915.ko`, with its function names. Not
 taken out yet. The driver is the only description of the chip we have.
+
+## Storage
+
+`os/kernel/store.c` asks the eMMC chip for single 512-byte blocks and changes none of what U-Boot
+set up (8 bits wide). Saves go in the first 1.2 MB of `radical_update` (from sector 2711552), 64 MB that
+is blank in our backup. The Linux version keeps its own saves elsewhere; the two do not share.
+
+- It writes only after finding both startup slots in place and its area blank or its own. Any
+  doubt, and it saves in memory only and says why in the report.
+- A save goes to the next of 64 places with a number and a checksum, and is read back. The one
+  before stays, so losing power in the middle loses at most the newest change.
+- It saves 0.3 s after the last change and does one block at a time between touches.
+- A proper restart leaves the log there too: `loop\fr.ps1 kernel-log`.
 
 ## Quick touch
 

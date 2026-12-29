@@ -60,7 +60,17 @@ if ($Do -like 'logo*') {
 }
 
 if ("$(& $adb get-state)".Trim() -notin 'device', 'recovery') { 'Frame is not connected.'; exit 1 }
-if ($Do -eq 'kernel-log') { & $adb shell 'su 0 cat /proc/last_kmsg' | Set-Content "$root\build\kernel-last.log" -Encoding utf8; Get-Content "$root\build\kernel-last.log" -TotalCount 400; exit 0 }
+if ($Do -eq 'kernel-log') {
+    # Our kernel leaves it in its storage area when it restarts: see os/kernel/store.c.
+    & $adb shell "mkdir -p $d; su 0 dd if=/dev/block/platform/1021c000.rksdmmc/by-name/radical_update of=$d/klog.bin bs=512 skip=2048 count=257; su 0 chmod 644 $d/klog.bin" | Out-Null
+    & $adb pull "$d/klog.bin" "$root\build\kernel-last.bin" | Out-Null
+    $b = [IO.File]::ReadAllBytes("$root\build\kernel-last.bin")
+    if ([Text.Encoding]::ASCII.GetString($b, 0, 8) -ne 'FROSLOG!') { 'Our kernel has not left a log yet.'; exit 1 }
+    $text = [Text.Encoding]::ASCII.GetString($b, 512, [BitConverter]::ToInt32($b, 8))
+    [IO.File]::WriteAllText("$root\build\kernel-last.log", $text)
+    $text
+    exit 0
+}
 if ($Do -eq 'log') { & $adb shell "cat $d/app.log"; exit 0 }
 & $adb shell "mkdir -p $d"
 & $adb push "$PSScriptRoot\start.sh" "$PSScriptRoot\stock.sh" "$d/" | Out-Null

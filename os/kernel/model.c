@@ -18,7 +18,10 @@ static void save(const char *name, const void *data, int n) {
     if (f >= 0) host(5, write), host(2, &f);
 }
 
+static uint8_t disk[2305 * 512] __attribute__((aligned(4))); // our area; kept in a file, so a second run continues from it
+
 static __attribute__((noreturn)) void stop(void) {
+    save("disk.raw", disk, sizeof disk);
     save("kernel.log", (void *)LOG_AT, LOG_SIZE);
     host(0x18, (void *)0x20026);
     for (;;) {}
@@ -179,6 +182,79 @@ static uint32_t i2c_rd(uint32_t a) {
     return v;
 }
 
+// ---- storage chip and its controller
+
+enum { MMC = 0x1021c000, AREA = 2711552 };
+static uint32_t mmc[0x90 / 4], fifo[256], events;
+static int fifo_in, fifo_out, writes;
+static uint64_t data_due, busy_until;
+
+static uint32_t mmc_status(void) { return (uint32_t)(fifo_in - fifo_out) << 17 | (now_us() < busy_until ? 1 << 9 : 0) | (fifo_in == fifo_out ? 4 : 0); }
+
+static void mmc_wr(uint32_t a, uint32_t v) {
+    NEED(!(cru[0xec / 4] & 1) && !(cru[0xd8 / 4] >> 14 & 1));
+    if (a == 0x200) {
+        NEED(fifo_in < 256);
+        fifo[fifo_in++] = v;
+        return;
+    }
+    NEED(a < 0x90);
+    if (a == 0x44) {
+        if (data_due && now_us() >= data_due) events |= 8, data_due = 0;
+        events &= ~v;
+        return;
+    }
+    if (a == 0 && v & 2) fifo_in = fifo_out = 0, v &= ~2u;
+    if (a == 0x2c && v == 0x80202000) return;
+    if (a == 0x2c) {
+        uint32_t at = mmc[0x28 / 4];
+        NEED(v >> 29 == 5 && !events && !data_due && now_us() >= busy_until && mmc[0x10 / 4] & 1);
+        NEED(mmc[0x1c / 4] == 512 && mmc[0x20 / 4] == 512 && !(mmc[0] & 0x30) && !mmc[0x24 / 4]);
+        mmc[0x30 / 4] = 0x900;
+        v &= 0x1fffffff;
+        if (TEST == 5) {
+            events = 0x104;
+            return;
+        }
+        if (v == 0x2351) {
+            NEED(fifo_in == fifo_out);
+            fifo_in = fifo_out = 0;
+            for (int i = 0; i < 128; i++) fifo[i] = 0;
+            if (at == 90112 || at == 114688) memcpy(fifo, "ANDROID!", 8);
+            else {
+                NEED(at >= AREA && at < AREA + 2305);
+                memcpy(fifo, disk + (at - AREA) * 512, 512);
+            }
+            fifo_in = 128;
+            events = 4, data_due = now_us() + 150;
+        } else {
+            NEED(v == 0x2758 && at >= AREA && at < AREA + 2305 && fifo_in == 128 && !fifo_out && TEST != 6);
+            int cut = TEST == 7 && ++writes == 8; // half a sector, in the middle of the third save
+            memcpy(disk + (at - AREA) * 512, fifo, cut ? 256 : 512);
+            if (cut) {
+                klog("MODEL: the power went");
+                stop();
+            }
+            fifo_in = fifo_out = 0;
+            events = 4, data_due = now_us() + 60, busy_until = now_us() + 600;
+        }
+        return;
+    }
+    mmc[a / 4] = v;
+}
+
+static uint32_t mmc_rd(uint32_t a) {
+    if (a == 0x200) {
+        NEED(fifo_out < fifo_in);
+        uint32_t v = fifo[fifo_out++];
+        if (fifo_out == fifo_in) fifo_in = fifo_out = 0;
+        return v;
+    }
+    NEED(a < 0x100);
+    if (a == 0x44) return events | (data_due && now_us() >= data_due ? 8 : 0);
+    return a == 0x48 ? mmc_status() : a < 0x90 ? mmc[a / 4] : 0;
+}
+
 // ---- everything else
 
 enum { FRAME_US = 29480 };
@@ -201,6 +277,7 @@ void wr(uint32_t a, uint32_t v) {
         return;
     }
     if (a >= I2C && a < I2C + 0x400) return i2c_wr(a - I2C, v);
+    if (a >= MMC && a < MMC + 0x400) return mmc_wr(a - MMC, v);
     uint32_t *p = find(a, &masked);
     if (a >= GPIO2 && a < GPIO2 + 0x100) NEED(!(cru[0xf0 / 4] >> 11 & 1));
     if (a == CRU + 0x104) {
@@ -228,6 +305,7 @@ void wr(uint32_t a, uint32_t v) {
 uint32_t rd(uint32_t a) {
     uint32_t masked;
     if (a >= I2C && a < I2C + 0x400) return i2c_rd(a - I2C);
+    if (a >= MMC && a < MMC + 0x400) return mmc_rd(a - MMC);
     if (a == WDT + 8) return 0u - (uint32_t)now_us();
     if (a >= WDT && a < WDT + 0x20) return 0;
     if (a == GPIO2 + 0x50) {
@@ -241,6 +319,12 @@ uint32_t rd(uint32_t a) {
 
 void model_start(void) {
     cru[0xec / 4] = cru[0xf0 / 4] = 0xffff; // every clock off, translation on, light off: the worst case
+    cru[0xd8 / 4] = 0xffff;
+    mmc[0] = 0x30, mmc[0x6c / 4] = 0x5342270a, mmc[0x18 / 4] = 0x10000, mmc[0x24 / 4] = 0x280c;
+    int open[3] = {(int)"disk.raw", 1, 8}, f = host(1, open);
+    int read[3] = {f, (int)disk, sizeof disk};
+    if (f >= 0) host(6, read), host(2, &f);
+    if (TEST == 6) disk[5 * 32 * 512 + 100] = 7;
     vop[0x304 / 4] = 1;
     vop[0] = 0x3a;
     grf[0xcc / 4] = grf[0xd0 / 4] = 0x5555;

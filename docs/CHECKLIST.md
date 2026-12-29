@@ -7,7 +7,7 @@ In order. Each step is tried from the spare slot before it counts as done.
 - [x] Starts without Linux: screen, touch, all five apps
 - [x] Touch answered in 3 to 6 ms for presses
 - [x] SpenceOS power-on picture
-- [ ] **Storage**: scores and settings survive power-off *(in progress)*
+- [ ] **Storage**: scores and settings survive power-off *(built and tested on the PC, next: the frame)*
 - [ ] **USB link**: Weather, Code and the right time from the PC; new versions without going back to Linux
 - [ ] **A way back on the frame**: start Linux from the spare slot with a button, no PC needed
 - [ ] **Try it for a few days** from the spare slot; check the flip, the power button and pulling the plug

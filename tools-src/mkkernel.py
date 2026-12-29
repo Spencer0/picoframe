@@ -3,15 +3,18 @@
   python -I tools-src/mkkernel.py          build/kernel.img, an image for the recovery slot
   python -I tools-src/mkkernel.py test     run it in the Android SDK's emulator, against
                                            os/kernel/model.c, which plays the frame's chips
-Pictures and logs of the test go to build/kernel/.
+Pictures and logs go to a folder for each test in build/kernel/.
 """
 import datetime
 import glob
 import hashlib
 import os
 import struct
+import shutil
 import subprocess
 import sys
+import zlib
+from concurrent.futures import ThreadPoolExecutor
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
@@ -63,13 +66,13 @@ def image():
     print("build/kernel.img: kernel %.2f MB (the maker's Linux is 6.8), md5 %s" % (len(k) / 1e6, hashlib.md5(img).hexdigest()))
 
 
-def emulate(elf, seconds):
+def emulate(elf, where, seconds):
     """The Android emulator is QEMU inside. Given an empty phone, it will also be a plain ARM machine.
 
     Given a flat file it loads it like Linux, at 0x40010000. So the kernel has to move itself, as on the frame."""
-    raw = elf[:-4] + ".bin"
+    raw = os.path.join(where, os.path.basename(elf)[:-4] + ".bin")
     subprocess.run([os.path.join(BIN, "llvm-objcopy.exe"), "-O", "binary", elf, raw], check=True)
-    emu, avd = os.path.join(SDK, "emulator"), os.path.join(OUT, "avd")
+    emu, avd = os.path.join(SDK, "emulator"), os.path.join(where, "avd")
     os.makedirs(os.path.join(avd, "fos.avd"), exist_ok=True)
     with open(os.path.join(avd, "fos.ini"), "w") as f:
         f.write("path=%s\ntarget=android-25\n" % os.path.join(avd, "fos.avd"))
@@ -90,20 +93,20 @@ image.sysdir.1=system-images/android-25/google_apis/arm64-v8a/""".split("\n")) +
     args = [os.path.join(emu, "qemu", "windows-x86_64", "qemu-system-armel-headless.exe"), "-avd", "fos", "-no-window", "-no-audio",
             "-no-snapshot", "-no-boot-anim", "-no-metrics", "-gpu", "off", "-accel", "off", "-qemu", "-M", "virt", "-cpu", "cortex-a15",
             "-smp", "1", "-m", "1024", "-kernel", os.path.basename(raw), "-semihosting", "-serial", "null"]
-    log = os.path.join(OUT, "kernel.log")
+    log = os.path.join(where, "kernel.log")
     open(log, "w").close()
-    with open(os.path.join(OUT, "emulator.log"), "wb") as f:
+    with open(os.path.join(where, "emulator.log"), "wb") as f:
         try:
-            subprocess.run(args, cwd=OUT, env=env, stdout=f, stderr=f, timeout=seconds, creationflags=LOW)
+            subprocess.run(args, cwd=where, env=env, stdout=f, stderr=f, timeout=seconds, creationflags=LOW)
         except subprocess.TimeoutExpired:
             return "It never finished.\n"
     with open(log, "rb") as f:
         return f.read().rstrip(b"\0").decode("ascii", "replace")
 
 
-def pictures():
+def pictures(where):
     from PIL import Image  # optional: only to look at the result
-    raws = sorted(glob.glob(os.path.join(OUT, "kernel_*.raw")))
+    raws = sorted(glob.glob(os.path.join(where, "kernel_*.raw")))
     sheet = Image.new("RGB", (640 * 3, 400 * ((len(raws) + 2) // 3)))
     for i, p in enumerate(raws):
         with open(p, "rb") as f:
@@ -112,35 +115,82 @@ def pictures():
     sheet.save(os.path.join(OUT, "pictures.png"))
 
 
+def saved(where):
+    """The newest good save on the emulated chip, read without any of the kernel's code."""
+    with open(os.path.join(where, "disk.raw"), "rb") as f:
+        disk = f.read()
+    best = (0, {})
+    for p in range(64):
+        d = disk[p * 16384:(p + 1) * 16384]
+        magic, seq, n, crc = struct.unpack("<8sIII", d[:20])
+        if magic != b"FROSSAVE" or n > 16364 or zlib.crc32(d[20:20 + n]) != crc or seq <= best[0]:
+            continue
+        items, at = {}, 20
+        while at < 20 + n:
+            size = struct.unpack("<i", d[at + 16:at + 20])[0]
+            items[d[at:at + 16].rstrip(b"\0").decode()] = d[at + 20:at + 20 + size]
+            at += 20 + (size + 3) // 4 * 4
+        best = (seq, items)
+    log = disk[2048 * 512:]
+    return best + (log[512:512 + struct.unpack("<I", log[8:12])[0]] if log[:8] == b"FROSLOG!" else b"",)
+
+
 def test():
-    left = "MODEL: restart into the working OS"
-    cases = {
-        0: ("a full session", ["touch check 0000005a", "motion sensor id 00000013: ok", "screen turned upside down", "screen turned upright",
-                               "asked to stop", left]),
-        1: ("no touch chip", ["touch start failed", "no touch, going back", left]),
-        2: ("touch chip stops", ["touch chip stopped, starting it again", "asked to stop", left]),
-        3: ("a crash", ["FAULT bad memory access", "data 00000040", left]),
-    }
+    left, ready = "MODEL: restart into the working OS", "storage: ready"
+    full = ["touch check 0000005a", "motion sensor id 00000013: ok", "screen turned upside down", "screen turned upright", "asked to stop",
+            ready, "storage: saved copy", left]
+    # Runs in one group follow each other on the same storage chip, as after switching off and on.
+    groups = [
+        [("a full session", 0, full), ("the same after a power cycle", 0, full + ["saves from copy"])],
+        [("no touch chip", 1, ["touch start failed", "no touch, going back", left])],
+        [("touch chip stops", 2, ["touch chip stopped, starting it again", "asked to stop", left])],
+        [("a crash", 3, ["FAULT bad memory access", "data 00000040", left])],
+        [("no storage chip", 5, ["storage: the startup slots are not where", "asked to stop", left])],
+        [("other data in our storage area", 6, ["storage: something else is in our area", "asked to stop", left])],
+        [("the power goes during a save", 7, ["storage: saved copy 2", "MODEL: the power went"]),
+         ("starting after that", 0, full + ["is damaged, trying the one before", "saves from copy 2"])],
+    ]
+    elfs = {n: compile_kernel("test%d.elf" % n, "-DVIRT", "-DTEST=%d" % n, at=0x50000000) for n in (0, 1, 2, 3, 5, 6, 7)}
+
+    def run(group):
+        lines, bad, before = [], 0, None
+        where = os.path.join(OUT, "test%d" % group[0][1])
+        shutil.rmtree(where, ignore_errors=True)  # only this script writes there
+        os.makedirs(where)
+        for i, (what, n, want) in enumerate(group):
+            log = emulate(elfs[n], where, 90)
+            with open(os.path.join(where, "log%d.txt" % (i + 1)), "w") as f:
+                f.write(log)
+            missing = [w for w in want if w not in log]
+            missing += [s for s in log.split("\n") if "MODEL line" in s or ("FAULT" in s and n != 3)][:1]
+            if "came from 4001" not in log:
+                missing.append("moving itself into place")
+            seq, items, kept = saved(where)
+            if n == 0:
+                if items.get("2048", b"")[:4] != b"8402" or len(items.get("time", b"")) != 4:
+                    missing.append("the game and the time on the chip, found %s" % list(items))
+                if b"asked to stop" not in kept:
+                    missing.append("the log on the chip")
+                if before and (seq <= before[0] or items["time"] <= before[1]["time"]):
+                    missing.append("newer saves than the run before")
+                answers = [int(s.split("answered in ")[1].split()[0]) for s in log.split("\n") if "answered in" in s]
+                if len(answers) < 10:
+                    missing.append("answers to touches: only %d" % len(answers))
+                else:
+                    lines.append("     answered %d touches in %.1f to %.1f ms (emulated speed)" % (len(answers), min(answers) / 1e3, max(answers) / 1e3))
+                pictures(where)
+            if n == 6 and seq:
+                missing.append("leaving other data alone")
+            before = seq, items
+            bad += bool(missing)
+            lines.append("%s %s%s" % ("FAIL" if missing else "ok  ", what, ": " + "; ".join(missing) if missing else ""))
+        return bad, lines
+
     failed = 0
-    for n, (what, want) in cases.items():
-        elf = compile_kernel("test%d.elf" % n, "-DVIRT", "-DTEST=%d" % n, at=0x50000000)
-        log = emulate(elf, 90)
-        with open(os.path.join(OUT, "test%d.log" % n), "w") as f:
-            f.write(log)
-        missing = [w for w in want if w not in log]
-        if "MODEL line" in log or (n != 3 and "FAULT" in log):
-            missing.append([s for s in log.split("\n") if "MODEL line" in s or "FAULT" in s][0])
-        if "came from 4001" not in log:
-            missing.append("moving itself into place")
-        if n == 0:
-            answers = [int(s.split("answered in ")[1].split()[0]) for s in log.split("\n") if "answered in" in s]
-            if len(answers) < 10:
-                missing.append("answers to touches: only %d" % len(answers))
-            else:
-                print("     answered %d touches in %.1f to %.1f ms (emulated speed)" % (len(answers), min(answers) / 1e3, max(answers) / 1e3))
-            pictures()
-        failed += bool(missing)
-        print("%s %s%s" % ("FAIL" if missing else "ok  ", what, ": " + "; ".join(missing) if missing else ""), flush=True)
+    with ThreadPoolExecutor(4) as pool:
+        for bad, lines in pool.map(run, groups):
+            failed += bad
+            print("\n".join(lines), flush=True)
     sys.exit(bool(failed))
 
 

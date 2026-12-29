@@ -34,6 +34,8 @@ void wait_us(uint32_t us) { for (uint64_t t = now_us() + us; now_us() < t;) {} }
 
 static uint32_t log_at;
 
+int log_length(void) { return (int)log_at; }
+
 static void put_char(char c) {
     if (log_at < LOG_SIZE) *(volatile char *)(uintptr_t)(LOG_AT + log_at++) = c;
 }
@@ -108,6 +110,7 @@ void kfault(int kind, uint32_t *r, uint32_t spsr) {
     klog("data %x status %x, instruction %x status %x", dfar, dfsr, ifar, ifsr);
     for (int i = 0; i < 13; i += 4) klog("r%d: %x %x %x %x", i, r[i], r[i + 1], r[i + 2], i < 12 ? r[i + 3] : 0);
     show_fault(names[kind & 7], r[13], kind == 4 ? dfar : ifar);
+    store_end();
     restart();
 }
 
@@ -160,39 +163,33 @@ void plat_log(const char *s) { klog("%s", s); }
 int plat_link(void) { return 0; }
 int plat_send(const char *line) { return (void)line, 0; }
 
-// No storage driver yet, so saves last until the power goes.
-static struct { char name[16]; int len; uint8_t data[1024]; } saves[8];
+// No clock chip: starts from the local time at which this image was packed, or the last
+// time in storage if that is later. It loses the time spent switched off.
+static uint32_t started_at, time_kept;
 
-int plat_load(const char *name, void *buf, int len) {
-    for (int i = 0; i < 8; i++) {
-        int k = 0;
-        while (name[k] && saves[i].name[k] == name[k]) k++;
-        if (saves[i].len == len && !name[k] && !saves[i].name[k]) {
-            memcpy(buf, saves[i].data, len);
-            return 1;
-        }
-    }
-    return 0;
+static uint32_t seconds(void) {
+    if (!started_at) started_at = *(volatile const uint32_t *)&build_time;
+    return started_at + (uint32_t)(now_us() / 1000000);
 }
 
-void plat_save(const char *name, const void *buf, int len) {
-    int n = (int)strlen(name);
-    if (n > 15 || len > 1024) return;
-    for (int i = 0; i < 8; i++) {
-        int k = 0;
-        while (k <= n && saves[i].name[k] == name[k]) k++;
-        if (saves[i].len && k <= n) continue;
-        memcpy(saves[i].name, name, n + 1);
-        memcpy(saves[i].data, buf, len);
-        saves[i].len = len;
-        return;
-    }
+void store_ready(void) {
+    uint32_t t;
+    if (plat_load("time", &t, sizeof t) && t > seconds()) started_at += t - seconds(), app_redraw();
+    time_kept = seconds();
 }
 
-// No clock chip: starts from the local time at which this image was packed.
+void store_saving(void) { // the time goes along with every save
+    uint32_t t = time_kept = seconds();
+    plat_save("time", &t, sizeof t);
+}
+
+static void keep_time(void) {
+    if (time_kept && seconds() - time_kept >= 600) store_saving();
+}
+
 void plat_clock(Clock *c) {
     uint64_t us = now_us();
-    uint32_t t = *(volatile const uint32_t *)&build_time + (uint32_t)(us / 1000000), day = t / 86400, s = t % 86400;
+    uint32_t t = seconds(), day = t / 86400, s = t % 86400;
     uint32_t z = day + 719468, era = z / 146097, doe = z - era * 146097;
     uint32_t yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365, doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
     uint32_t mp = (5 * doy + 2) / 153, mon = mp < 10 ? mp + 2 : mp - 10; // from 0
@@ -268,6 +265,7 @@ static void leave(const char *why) {
     gfx_text(F_DATE, W / 2, H / 2, CENTER, "Going back to the working OS", 0xffffff, 255);
     gfx_copy(live, flipped);
     dsb();
+    store_end();
     wait_us(700000);
     restart();
 }
@@ -276,6 +274,8 @@ static void poll(void) {
     static uint64_t failed_at;
     int up, key = button();
     touch_poll();
+    store_poll();
+    keep_time();
     if (!hold_since && tilt_read(&up)) { // never turn under a finger
         int f = app_tilt(up, now_us());
         if (f != flipped) klog("screen turned %s", f ? "upside down" : "upright");

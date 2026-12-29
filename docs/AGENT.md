@@ -17,6 +17,7 @@ Run these from the repository root:
     python -I tools-src/mkkernel.py touch X Y    press the screen there, 1280 x 800, from the top left
     python -I tools-src/mkkernel.py log          what the kernel has noted; klog() adds to it
     python -I tools-src/mkkernel.py test         everything in an emulator, about 70 s
+    python -I tools-src/pctest.py                the apps, browser and network on the PC, about 10 s
 
 - `try` writes nothing to the frame. A restart brings back the version in the spare slot, so a bad
   build is harmless: the watchdog restarts a hung kernel within 30 s, into Linux.
@@ -36,10 +37,11 @@ Run these from the repository root:
       gfx.h      all drawing: gradient, round, line, fill, text, clip. Colours are 0xRRGGBB, then opacity 0-255
       plat.h     what apps may ask of the machine: clock, saves, stats, a line to the PC
       keyboard.c the on-screen keyboard. redraw() in app.c: draw only a part of the picture again
-      home.c     the cards. clock.c g2048.c weather.c monitor.c code.c settings.c: the apps
+      home.c     the cards. clock.c g2048.c weather.c monitor.c code.c settings.c web.c: the apps
+      hub.c      asking Claude through GitHub. http.c tls.c cipher.c: secure connections
     os/kernel/   our kernel: start.S, kernel.c (main loop), frame.c (screen, touch, sensor), store.c (saves),
-                 usb.c (adb), wifi.c (the Wi-Fi chip), join.c (joining a network), model.c (the chips, played in software for the emulator)
-    os/plat/     the same apps on Linux (linux.c), Windows (win.c) and in a test (host.c)
+                 usb.c (adb), wifi.c (the Wi-Fi chip), join.c (joining a network), net.c (address, names, TCP), model.c (the chips, played in software for the emulator)
+    os/plat/     the same apps on Linux (linux.c), Windows (win.c) and in a test (host.c, web_test.c, hub_test.c)
     bridge/      the PC side, which started you: weather, time, this chat. Changes need Spencer to restart it
     docs/KERNEL.md   the hardware facts. Read it before touching os/kernel/. docs/CHECKLIST.md: what is next
 

@@ -67,7 +67,6 @@ jobs:
 
       - name: Build it and hand it over
         run: |
-          rm -f build/kernel.bin
           say=$(head -c 3000 build/say.txt 2>/dev/null || echo "Done.")
           git add -A os docs tools-src
           if git diff --cached --quiet; then

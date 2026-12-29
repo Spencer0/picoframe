@@ -1,7 +1,7 @@
 # Our own kernel
 
 **Status: runs on the frame since 28 Dec 2026, from the recovery slot.** Power-on still starts
-the Linux version in the main slot. 1.4 MB with every
+the Linux version in the main slot. 1.8 MB with every
 app, against 6.8 MB for the maker's Linux alone.
 
 ```powershell
@@ -29,7 +29,9 @@ watchdog. `kernel` replaces the spare copy of the working OS; `install` puts it 
 | Storage | saves scores and settings. Saving, and loading after a restart, seen in the frame's log; not yet tried by pulling the plug |
 | Clock | the last time saved, or when the image was built if later. Loses the time spent switched off |
 | USB | the PC sees an adb device named `picoframe`. Weather and the time through the bridge seen on the frame. Code works too: Claude on the PC can rebuild this system from the frame, see AGENT.md |
-| Wi-Fi | lists the networks nearby and joins one with a password (WPA2). No internet traffic yet |
+| Wi-Fi | joins a network with a password (WPA2), and goes on the internet: DHCP, DNS, TCP, TLS 1.3, HTTP |
+| Browser | text and links, no pictures or scripts. Hacker News comes in 0.3 s |
+| Updating itself | fetches a system from GitHub and starts it from memory: [CLAUDE_ON_GITHUB.md](CLAUDE_ON_GITHUB.md) |
 | Processor speed | 1008 MHz as in Linux, up from U-Boot's 600. 889 pictures in 33 s on the frame, all identical |
 | Other three cores | not used |
 
@@ -62,12 +64,31 @@ adb -s picoframe shell wifi scan    # look again; ask with `wifi` two seconds la
   protected management frames.
 - **The password** is typed in Settings and never stored or logged: while that screen is open the log leaves out where
   touches land. The key made from it is saved on the chip, unencrypted, so whoever has the frame can get on the network.
-- **Once on**, it asks the router for an address and logs the offer without taking it, as proof that traffic passes both ways.
-- **Seen on the frame:** connected to a real router 50 ms after starting to join, and it offers us an address. A wrong
+- **Seen on the frame:** connected to a real router 50 ms after starting to join. A wrong
   password is turned down after about 8 s. The first try after a restart is sometimes sent away, the next one works.
 - **Still there?** Once we are on, the chip keeps the network's beacons to itself, so their absence means nothing. We send
   an empty frame every 8 s and look at whether it is confirmed; five misses in a row count as gone.
-- **To do:** take the address, then names, TCP and TLS. The random numbers in `join.c` are fine for WPA2, not yet for TLS.
+
+## Internet
+
+`os/kernel/net.c` has the address (DHCP), names (DNS), TCP and the time (SNTP); `os/core/tls.c` and
+`cipher.c` the secure connections, `http.c` the requests, `web.c` the browser. All our own.
+
+- TLS 1.3 only, with ChaCha20-Poly1305 and X25519. Certificates are checked against 143 authorities in
+  `roots.bin` (made by `tools-src/roots.py`), with their names and dates. A server that only knows TLS 1.2 is refused.
+- The random numbers come from when each radio message and touch arrived, to the processor's cycle. We
+  have not found out whether this chip has a source of its own.
+- Nobody outside has reviewed this code. Fine for reading and for a key to one repository; not for a bank.
+- Everything is polled: one step of a connection takes at most 30 ms, the signature checks being the longest.
+- `adb shell get URL` fetches a page and logs how that went. 1.4 MB from GitHub took 1.6 s.
+
+## Starting another system
+
+`plat_run` in `kernel.c` checks one (header, size, checksum), hands it the time, and starts it. One built with
+`mkkernel.py public` has zeros where the makers' programs for the touch and Wi-Fi chips go; it gets a copy of
+those we run with. The Code app comes back open. `adb exec-in run` does the same with one sent over USB.
+
+`arith.c` has the 64-bit arithmetic that compilers ask for by name, so clang and lld are all a build needs.
 
 ## USB
 

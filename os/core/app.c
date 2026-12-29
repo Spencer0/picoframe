@@ -43,7 +43,7 @@ void draw_home_button(int a, int pressed) {
 
 void app_line(const char *s) {
     if (s[0] == 'W' && s[1] == 'X' && s[2] == ' ') weather_line(s + 3);
-    if (s[0] == 'A') code_line(s + 1);
+    if (s[0] == 'A' && !hub_ready()) code_line(s + 1); // the PC's agent, unless we ask through GitHub
 }
 
 void app_redraw(void) { force = 1; }

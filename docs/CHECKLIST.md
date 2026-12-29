@@ -1,7 +1,7 @@
 # picoframe roadmap
 
-**Goal:** a frame that needs no PC. You ask it for an app, and it writes, compiles and runs it.
-Claude itself stays online; everything else happens on the frame.
+**Goal:** a frame that needs no PC. You ask it for an app, and a few minutes later it runs it.
+Claude works on GitHub, with your own subscription; the frame asks, fetches and starts.
 
 Each step is tried from the spare slot before it counts as done.
 
@@ -25,30 +25,27 @@ The largest gap. The compiler does not need it, but everything that drops the PC
 - [x] **List the networks nearby**: 0.6 s to start, 1.4 s to look
 - [x] **Pick one** in Settings, from a list
 - [x] **Join it**: type the password on the frame, WPA2, stay connected, come back after a restart
-- [ ] **Network basics**: get an address, look up names, TCP (lwIP is a candidate)
-- [ ] **Secure connections** (HTTPS): a small TLS library, good random numbers, the right time
-- [ ] **Time and weather with the cable to the PC out.** Internet counts as done here
+- [x] **Network basics**: get an address, look up names, TCP
+- [x] **Secure connections** (HTTPS): TLS 1.3, the time from the internet
+- [x] **A browser**: text and links, made for Hacker News
+- [ ] **Time and weather with the cable to the PC out.** The time does; the weather still comes over the cable
 
-### 2. Apps added while it runs
+### 2. Claude, asked from the frame, without a PC
 
-- [ ] **Load an app without restarting**, first one compiled on the PC and sent over USB
-- [ ] **Survive a broken app**: a crash or endless loop closes the app, not the frame
-- [ ] **Files**: somewhere to keep apps and their source. Today there is only room for scores and settings
+[How it works, and the three things to set up](CLAUDE_ON_GITHUB.md). No API key: Claude Code runs in your GitHub repository.
 
-### 3. A compiler on the frame
-
-- [ ] **TinyCC on our kernel**: compile a small app from memory and run it
-- [ ] Errors good enough for Claude to fix its own mistakes
-
-### 4. Claude on the frame, without a PC
-
-Needs 1, 2 and 3.
-
-- [ ] **Our own small agent**: talk to the Claude API, edit files, compile, run, look at the screen
-- [ ] An API key kept on the frame. It is billed by use, apart from a Claude subscription, so set a spending limit
+- [x] **Ask** in the Code app, and follow the answer
+- [x] **Build on GitHub**: the kernel needs only clang and lld now, and none of the makers' files
+- [x] **Fetch a new system and start it**, without a cable
+- [ ] **Connect it**: push, the Claude token in the repository, a GitHub token on the frame
 - [ ] "Make me a snake game", start to finish, with the cable to the PC out
 
-### 5. Ours starts first
+### 3. Nicer
+
+- [ ] **Keep a fetched system** through a power cut, going back by itself if it does not start well
+- [ ] **Apps apart from the system**, so that a broken one closes and the frame goes on. Then a restart is not needed either
+
+### 4. Ours starts first
 
 Can happen any time after a few days of normal use; nothing above waits for it.
 

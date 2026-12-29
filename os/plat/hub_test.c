@@ -106,7 +106,8 @@ void test_hub(const char *dir, uint64_t now) {
     // Refused, and no connection: said once, and asked only once.
     int n = asked.n;
     hub_ask("Hello"), STEP(), REPLY(401, "{}"), STEP(), STEP();
-    CHECK(asked.n == n + 1 && !working && !pending[0]);
+    CHECK(asked.n == n + 1 && !working && !pending[0] && !hub_ready());
+    hub_key("\"\""), CHECK(!hub_ready()), hub_key("github_pat_DEF");
     shot(dir, "code_refused");
     hub_ask("Hello"), STEP(), down = 1, STEP(), down = 0, STEP(), STEP();
     CHECK(asked.n == n + 2 && !working);

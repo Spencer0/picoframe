@@ -57,7 +57,7 @@ const char *hub_repo_name(void) { return load(), us.repo; }
 void hub_key(const char *key) {
     load();
     int n = 0;
-    for (; *key && n < (int)sizeof us.key - 1; key++) if (*key > ' ' && *key < 127) us.key[n++] = *key;
+    for (; *key && n < (int)sizeof us.key - 1; key++) if (*key > ' ' && *key < 127 && *key != '"' && *key != '\'') us.key[n++] = *key;
     while (n < (int)sizeof us.key) us.key[n++] = 0;
     keep();
 }
@@ -233,7 +233,7 @@ static void on_talk(const char *s) { // a list of comments, the oldest first
 
 static void trouble(void) {
     static char b[160];
-    if (http_status == 401) add(b, "GitHub does not accept the key.");
+    if (http_status == 401) add(b, "GitHub does not accept the key. Tap Connect for another."), hub_key("");
     else if (http_status == 403 || http_status == 404) add(add(add(b, "The key does not open "), us.repo), ", or something is missing there.");
     else if (http_status) *put_num(add(b, "GitHub answers "), (unsigned)http_status, 1) = 0;
     else add(add(b, "GitHub: "), http_why);

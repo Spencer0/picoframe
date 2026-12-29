@@ -3,6 +3,7 @@
 // where the maker's Linux may show it as /proc/last_kmsg after a restart. See docs/KERNEL.md.
 #include <stdarg.h>
 #include "hw.h"
+#include "wifi.h"
 #include "net.h"
 #include "../core/http.h"
 #include "../core/app.h"
@@ -276,6 +277,7 @@ static uint32_t late;
 
 // Touch is as if the frame stands upright; the apps want it as the viewer sees it.
 void on_touch(int type, int x, int y, uint64_t t) {
+    stir(&x, 4);
     touched_at = t;
     if (flipped) x = W - 1 - x, y = H - 1 - y;
     if (type == DOWN) {

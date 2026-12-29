@@ -13,6 +13,7 @@ then move the same code to bare metal.
 - `docs/RECOVERY.md`: how to get back to stock, and what is still untested.
   **Read it before writing to any partition.**
 - `first-pixels/`: pauses Android, draws to the screen, reads touch. No flashing.
+- `docs/CLAUDE_ON_GITHUB.md`: changing the frame from the frame, without a PC.
 - `bridge/`: the PC side: weather, the time and the coding agent.
 - `os/`: the home screen and its apps. `core/` is portable, `plat/` is per machine.
 - `os/boot/`: startup without Android. See [docs/BOOT.md](docs/BOOT.md).
@@ -41,7 +42,8 @@ Add `clock`, `2048`, `weather`, `monitor` or `code` to open that app directly. S
 
 - **Weather:** tap the temperature for Celsius. Needs the bridge for updates and keeps the last forecast.
 - **System:** CPU, memory and storage, twice a second.
-- **Code:** type a request, and Claude Code on the PC does it. Needs the bridge.
+- **Web:** a text browser. Tap the address to type one, or words to look up on Wikipedia.
+- **Code:** type a request, and Claude Code does it: [through GitHub](docs/CLAUDE_ON_GITHUB.md), or on the PC with the bridge.
 
 **Turn the frame upside down** and the picture and touch follow after half a second.
 Add `inverted` at the end of the run command to test that without turning it.

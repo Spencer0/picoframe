@@ -52,7 +52,7 @@ def compile_kernel(name, *flags, at):
     out = os.path.join(OUT, name)
     subprocess.run([tool("clang"), "--target=armv7a-none-eabihf", "-mcpu=cortex-a7", "-mfpu=neon-vfpv4",
                     "-mfloat-abi=hard", "-marm", "-O3", "-g", "-Wall", "-Wextra", "-ffreestanding", "-mno-unaligned-access",
-                    "-fno-builtin-memcpy", "-fno-builtin-memset", *flags, "-Ios/core", "-nostdlib", "-fuse-ld=lld",
+                    "-fno-builtin-memcpy", "-fno-builtin-memset", *flags, *os.environ.get("KERNEL_FLAGS", "").split(), "-Ios/core", "-nostdlib", "-fuse-ld=lld",
                     "-Wl,-T,os/kernel/kernel.ld", "-Wl,--defsym=LINK_AT=%#x" % at, "-Wl,--no-warn-mismatch", "-o", out, *src],
                    cwd=ROOT, check=True, creationflags=LOW)
     return out

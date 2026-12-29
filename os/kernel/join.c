@@ -24,15 +24,16 @@ static int m1s, have_keys;
 static uint32_t readable, unreadable, silent;
 
 // ---- random numbers ------------------------------------------------------
-// Everything heard and when it was heard goes in. Enough for what is sent openly here; a secure
-// connection to a website will need more thought.
+// Everything heard over the air goes in, and every touch, each with the time to the processor's cycle.
+// By the time we are on a network that is at least dozens of messages.
 
 static uint8_t pool[28];
 
 void stir(const void *p, uint32_t n) {
     uint8_t b[20 + 8 + 64];
-    uint64_t t = now_us();
-    memcpy(b, pool, 20), memcpy(b + 20, &t, 8);
+    uint32_t t[2] = {(uint32_t)now_us(), 0};
+    __asm__ volatile("mrc p15, 0, %0, c9, c13, 0" : "=r"(t[1])); // cycles, about 1000 in a microsecond
+    memcpy(b, pool, 20), memcpy(b + 20, t, 8);
     if (n > 64) n = 64;
     memcpy(b + 28, p, n);
     sha1(b, 28 + n, pool);

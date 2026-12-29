@@ -19,7 +19,7 @@ starts it. No API key, and no PC.
    new token. Only this repository, with Issues: read and write, Contents: read, and Actions: read and
    write (only for the Stop button). The frame must have it: Code app, Connect, and type it. Or over USB,
    which is easier but leaves it in the shell's history: `adb shell github TOKEN`. An empty one,
-   `adb shell github ""`, forgets it. Another repository: `adb shell repo OWNER/NAME`.
+   `adb shell github ""`, forgets it, and one that GitHub refuses is forgotten by itself. Another repository: `adb shell repo OWNER/NAME`.
 
 The frame keeps the token in its own storage, unencrypted: someone who takes the frame apart can read
 it. It only opens this one repository. Take it back on GitHub at any time.

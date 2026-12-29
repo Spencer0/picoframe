@@ -39,12 +39,12 @@ static uint64_t wait(uint64_t now, int ms) {
 
 static const char *rooms(int living, int all) {
     static char b[2000];
-    snprintf(b, sizeof b, "{\"1\":{\"name\":\"Living room\",\"lights\":[\"1\",\"2\"],\"sensors\":[],\"type\":\"Room\",\"state\":{\"all_on\":%s,\"any_on\":%s},\"class\":\"Living room\",\"action\":{\"on\":true,\"bri\":144}},"
+    snprintf(b, sizeof b, "{\"1\":{\"name\":\"Living room\",\"lights\":[\"1\",\"12\",\"99\"],\"sensors\":[],\"type\":\"Room\",\"state\":{\"all_on\":%s,\"any_on\":%s},\"class\":\"Living room\",\"action\":{\"on\":true,\"bri\":144}},"
              "\"7\":{\"name\":\"Entertainment area 1\",\"type\":\"Entertainment\",\"state\":{\"all_on\":false,\"any_on\":false}},"
              "\"82\":{\"name\":\"Upstairs, all of it and the attic\",\"type\":\"Zone\",\"state\":{\"any_on\":false,\"all_on\":false}}}", all ? "true" : "false", living ? "true" : "false");
     return b;
 }
-static const char lights[] = "{\"1\":{\"state\":{\"on\":true,\"bri\":254,\"alert\":\"select\",\"reachable\":true},\"type\":\"Extended color light\",\"name\":\"Lamp \\\"A\\\"\"},"
+static const char lights[] = "{\"1\":{\"state\":{\"on\":true,\"bri\":254,\"hue\":8000,\"sat\":140,\"colormode\":\"ct\",\"alert\":\"select\",\"reachable\":true},\"type\":\"Extended color light\",\"name\":\"Lamp \\\"A\\\"\"},"
                              "\"12\":{\"state\":{\"on\":true,\"reachable\":false},\"name\":\"Ann\xe2\x80\x99s Hall\"}}";
 
 void test_hue(const char *dir, uint64_t now) {
@@ -75,6 +75,10 @@ void test_hue(const char *dir, uint64_t now) {
     CHECK(have && count[0] == 2 && things[0][0].on && things[0][0].some && things[0][1].id == 82);
     CHECK(count[1] == 2 && things[1][1].id == 12 && !strcmp(things[1][1].name, "Ann's Hall") && !things[1][1].there && !strcmp(things[1][0].name, "Lamp \"A\""));
     shot(dir, "lights_rooms");
+    CHECK(ASKED("GET", "/abc-DEF123/scenes"));
+    REPLY("{\"old-1\":{\"name\":\"Relax\",\"type\":\"GroupScene\",\"group\":\"1\",\"lastupdated\":\"2023-01-01T00:00:00\"},\"new-1\":{\"name\":\"Relax\",\"group\":\"1\",\"lights\":[\"1\"],\"lastupdated\":\"2024-01-01T00:00:00\"},"
+          "\"old-2\":{\"name\":\"Relax\",\"group\":\"1\",\"lastupdated\":\"2022-01-01T00:00:00\"},\"a\\/b\":{\"name\":\"Read\",\"group\":\"1\"},\"x\":{\"name\":\"Reading\",\"group\":\"1\"},\"y\":{\"name\":\"Rest\",\"type\":\"LightScene\"}}");
+    CHECK(scene_count == 1 && scenes[0].room == 1 && scenes[0].mood == 1 && !strcmp(scenes[0].id, "new-1"));
 
     // A tap shows at once and is sent. An answer from before the tap does not undo it.
     WAIT(3100);
@@ -101,6 +105,8 @@ void test_hue(const char *dir, uint64_t now) {
 
     app_start(HUE, now), STEP(), REPLY(rooms(1, 1)), STEP(), REPLY(lights), STEP();
     CHECK(things[0][0].on && !things[0][0].some);
+    REPLY("{}"); // no scenes this time
+    CHECK(!scene_count);
     TAP(1100, 60), STEP(); // the lights themselves
     shot(dir, "lights_lights");
     TAP(200, 200), STEP();
@@ -124,6 +130,62 @@ void test_hue(const char *dir, uint64_t now) {
         CHECK(!memcmp(was, gfx_px, sizeof was));
     }
 
+    // One room by itself: dimmed while the finger moves, but not faster than a room can follow. Then a color.
+    tab = page = nwants = doing = 0, tapped_at = 0;
+    WAIT(3100), REPLY(rooms(1, 1)), STEP(), REPLY(lights), STEP(), WAIT(3100), REPLY(rooms(1, 1)), STEP(), REPLY(lights), STEP();
+    CHECK(things[0][0].in[1] == 12 && percent(&things[0][0], 0) == 100 && color_of(&things[0][0], 0) == -1 && can(&things[0][0], 0) == (DIMS | COLORS));
+    TAP(80, 200), STEP();
+    CHECK(one_id == 1 && the_one() == &things[0][0]);
+    shot(dir, "lights_one");
+    n = asked.n;
+    app_touch(DOWN, 1000, 270, now);
+    for (int i = 0; i < 20; i++) {
+        app_touch(MOVE, 1000 - i * 20, 270, now), answer_status = 200, snprintf(answer, sizeof answer, "[{\"success\":{}}]"), STEP(), answer_status = 0;
+        memcpy(was, gfx_px, sizeof was);
+        for (int k = 0; k < 4; k++) app_draw(now);
+        memcpy(was, gfx_px, sizeof was), app_redraw(), app_draw(now);
+        CHECK(!memcmp(was, gfx_px, sizeof was));
+    }
+    app_touch(UP, 640, 270, now);
+    CHECK(asked.n - n >= 2 && asked.n - n <= 4 && percent(&things[0][0], 0) == 50 && things[1][0].bri == 127);
+    answer_status = 200, WAIT(1000), answer_status = 0;
+    CHECK(!strcmp(asked.method, "PUT") || !nwants);
+    TAP(40 + 5 * 152 + 60, 640);
+    CHECK(color_of(&things[0][0], 0) == 5);
+    doing = 0, next_at = 0, WAIT(500);
+    CHECK(ASKED("PUT", "/abc-DEF123/groups/1/action") && !strcmp(asked.body, "{\"on\":true,\"hue\":46000,\"sat\":254}"));
+    shot(dir, "lights_blue");
+    // The favorites: the room's own scene, or without one what Hue means by it. They replace what was not sent yet.
+    REPLY("[{\"success\":{}}]"), nwants = 0, WAIT(500);
+    scene_count = 1, scenes[0].room = 1, scenes[0].mood = 1, strcpy(scenes[0].id, "new-1"), doing = nwants = 0, next_at = 0;
+    app_touch(DOWN, 1000, 270, now), app_touch(UP, 1000, 270, now), TAP(640, 420), WAIT(500);
+    CHECK(ASKED("PUT", "/abc-DEF123/groups/1/action") && !strcmp(asked.body, "{\"scene\":\"new-1\"}") && nwants == 1 && color_of(&things[0][0], 0) == -1);
+    TAP(200, 420), REPLY("[{\"success\":{}}]"), WAIT(500);
+    CHECK(!strcmp(asked.body, "{\"on\":true,\"bri\":254,\"ct\":346}"));
+    TAP(1000, 420), TAP(100, 640); // Rest, and then red: both go, in that order
+    REPLY("[{\"success\":{}}]"), WAIT(500);
+    CHECK(!strcmp(asked.body, "{\"on\":true,\"bri\":60,\"ct\":500}"));
+    REPLY("[{\"success\":{}}]"), WAIT(500);
+    CHECK(!strcmp(asked.body, "{\"on\":true,\"hue\":0,\"sat\":254}") && nwants == 1);
+    app_touch(DOWN, 20, 270, now), app_touch(UP, 20, 270, now); // as dim as it goes is still on
+    CHECK(things[1][0].bri == 1 && percent(&things[0][0], 0) == 1);
+    TAP(830, 60); // off: nothing about brightness goes with that
+    REPLY("[{\"success\":{}}]"), WAIT(500);
+    CHECK(!strcmp(asked.body, "{\"on\":false}"));
+    TAP(1100, 60), STEP();
+    CHECK(!one_id);
+    app_touch(DOWN, 300, 200, now), WAIT(700); // holding a tile opens it too, and does not switch it
+    CHECK(one_id == 1 && nwants <= 1);
+    app_touch(UP, 300, 200, now);
+    CHECK(one_id == 1 && !things[0][0].on);
+    TAP(1100, 60), tab = 1, TAP(500, 180), STEP();
+    CHECK(one_id == 12), shot(dir, "lights_plug"); // no dimming
+    TAP(600, 270), TAP(600, 640);
+    CHECK(one_id == 12 && !things[1][1].bri);
+    one_id = 5555, app_redraw(), app_draw(now); // gone from the bridge: back to the list
+    CHECK(!the_one());
+    one_id = 0;
+
     // Many lights, then damaged answers: nothing may be read or written past the end.
     int k = snprintf(answer, sizeof answer, "{");
     for (int i = 1; i < 90; i++) k += snprintf(answer + k, 200, "%s\"%d\":{\"name\":\"Light %d\",\"state\":{\"on\":%s,\"reachable\":true}}", i > 1 ? "," : "", i, i, i % 3 ? "true" : "false");
@@ -137,7 +199,7 @@ void test_hue(const char *dir, uint64_t now) {
     for (int round = 0; round < 3000; round++) {
         k = snprintf(answer, sizeof answer, round & 1 ? "{\"1\":{" : "[{");
         for (int i = rand() % 200; i > 0; i--) k += snprintf(answer + k, 40, "%s", bits[rand() % 16]);
-        read_things(round >> 1 & 1, answer), refused(answer);
+        read_things(round >> 1 & 1, answer), refused(answer), read_scenes(answer);
     }
 
     // The bridge forgot us: back to the button, and the key is gone.

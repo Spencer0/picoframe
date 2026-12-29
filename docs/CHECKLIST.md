@@ -58,7 +58,7 @@ Done on 29 Dec 2026. What is left needs hands on the frame.
 ## Whenever we feel like it
 
 - [x] Lights on a Hue Bridge: rooms and lights on and off
-- [ ] Lights: brightness and colour
+- [x] Lights: brightness, eight colors, and the scenes Read, Relax and Rest. No other whites, on request
 - [ ] More games, photo slideshow, night mode
 - [x] Settings: a smooth picture without tearing, or the quickest answer to a touch
 - [ ] More settings: brightness, 12/24 hour

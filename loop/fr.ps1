@@ -6,9 +6,11 @@
 #   loop\fr.ps1 stock                            stop our program, start Android
 #   loop\fr.ps1 image                            build build\frameos.img from the last 'run os'
 #   loop\fr.ps1 check                            everything install does, except writing
-#   loop\fr.ps1 install                          WRITE it to the recovery slot, then start it
-#   loop\fr.ps1 uninstall                        WRITE the original recovery back
-param([Parameter(Mandatory)][ValidateSet('run', 'log', 'stock', 'sim', 'image', 'check', 'install', 'uninstall')][string]$Do, [string]$Source,
+#   loop\fr.ps1 install                          WRITE it to the recovery slot, then start it once
+#   loop\fr.ps1 keep                             WRITE that same image to the main slot, for every power-on
+#   loop\fr.ps1 keep-check                       the same checks as keep, without writing
+#   loop\fr.ps1 frameo                           WRITE Frameo's startup back to both slots, and start it
+param([Parameter(Mandatory)][ValidateSet('run', 'log', 'stock', 'sim', 'image', 'check', 'install', 'keep', 'keep-check', 'frameo')][string]$Do, [string]$Source,
       [Parameter(ValueFromRemainingArguments)][string[]]$AppArgs)
 $adb = "$env:LOCALAPPDATA\Android\Sdk\platform-tools\adb.exe"
 $cc = "$env:LOCALAPPDATA\Android\Sdk\ndk\26.3.11579264\toolchains\llvm\prebuilt\windows-x86_64\bin\clang.exe"
@@ -44,18 +46,31 @@ if ("$(& $adb get-state)".Trim() -notin 'device', 'recovery') { 'Frame is not co
 if ($Do -eq 'log') { & $adb shell "cat $d/app.log"; exit 0 }
 & $adb shell "mkdir -p $d"
 & $adb push "$PSScriptRoot\start.sh" "$PSScriptRoot\stock.sh" "$d/" | Out-Null
-if ($Do -in 'check', 'install', 'uninstall') {
-    $img = if ($Do -eq 'uninstall') { "$root\firmware-backup\06-recovery.img" } else { "$root\build\frameos.img" }
-    $md5 = (Get-FileHash -Algorithm MD5 $img).Hash.ToLower()
-    & $adb push $img "$d/slot.img" | Out-Null
-    & $adb push "$PSScriptRoot\slot.sh" "$d/" | Out-Null
-    $say = & $adb shell "su 0 sh $d/slot.sh $(if ($Do -eq 'check') { 'check' } else { 'write' }) $md5"
-    $say
-    if ("$say" -notmatch 'SLOT OK') { 'Stopped. The frame was not restarted.'; exit 1 }
-    if ($Do -eq 'install') { 'Restarting into our OS.'; & $adb reboot recovery }
+if ($Do -in 'check', 'install', 'keep-check', 'keep', 'frameo') {
+    # Checks or writes one slot. Returns only if it went well.
+    function Set-Slot($slot, $mode, $img) {
+        $md5 = (Get-FileHash -Algorithm MD5 $img).Hash.ToLower()
+        & $adb push $img "$d/slot.img" | Out-Null
+        & $adb push "$PSScriptRoot\slot.sh" "$d/" | Out-Null
+        $say = & $adb shell "su 0 sh $d/slot.sh $slot $mode $md5"
+        $say | Out-Host
+        if ("$say" -notmatch 'SLOT OK') { 'Stopped. The frame was not restarted.' | Out-Host; exit 1 }
+    }
+    $ours = "$root\build\frameos.img"
+    switch ($Do) {
+        'check' { Set-Slot recovery check $ours }
+        'install' { Set-Slot recovery write $ours; 'Restarting into our OS.'; & $adb reboot recovery }
+        'keep-check' { Set-Slot boot check $ours }
+        'keep' { Set-Slot boot write $ours; 'It will start at every power-on now.' }
+        'frameo' {
+            Set-Slot boot write "$root\firmware-backup\05-boot.img"
+            Set-Slot recovery write "$root\firmware-backup\06-recovery.img"
+            'Restarting into Frameo.'; & $adb reboot
+        }
+    }
     exit 0
 }
-if ($Do -eq 'stock' -and "$(& $adb shell 'getprop ro.frameos')".Trim() -eq '1') { & $adb reboot; 'Restarting into Frameo.'; exit 0 }
+if ($Do -eq 'stock' -and "$(& $adb shell 'getprop ro.frameos')".Trim() -eq '1') { 'Our OS is running, without Android. To go back to Frameo: loop\fr.ps1 frameo'; exit 1 }
 if ($Do -eq 'stock') { & $adb shell "su 0 sh $d/stock.sh"; 'Android is starting.'; exit 0 }
 
 $t = Get-Date

@@ -1,28 +1,28 @@
 # Starting straight into our OS
 
-**Status: works from the recovery slot.** Cold start proven on 28 Dec 2026: home screen
-4.9 s after Linux starts, USB back 18 s after the restart command.
-
-The frame has two startup slots with the same kernel: `boot` (Frameo) and `recovery`.
-We put our image in `recovery` and leave `boot` alone.
-
-- `adb reboot recovery` starts our OS. That request lasts for one start, so a power
-  cycle should go back to Frameo (not tried yet). If our OS hangs, unplug the frame.
-- **Frameo restores the original recovery each time it starts**
-  (`/system/bin/install-recovery.sh`), so after Frameo has run, install again.
-- While our image is in the slot, Frameo's factory reset and system updates will not work.
+**Status: our OS starts by default.** Since 28 Dec 2026 the main slot (`boot`) and the
+spare (`recovery`) hold the same image. The home screen is up about 5.5 s after Linux starts.
+Frameo's files are still in `system` and `userdata`; its startup is only in our backup.
 
 ```powershell
-.\loop\fr.ps1 run os      # build the program
-.\loop\fr.ps1 check       # build the image and test everything except the write
-.\loop\fr.ps1 install     # WRITES the recovery slot, then starts it
-.\loop\fr.ps1 uninstall   # WRITES the original recovery back
-.\loop\fr.ps1 stock       # back to Frameo
+.\loop\fr.ps1 run os       # build and swap in a program, until the next restart
+.\loop\fr.ps1 install      # WRITES that build to the recovery slot and starts it once
+.\loop\fr.ps1 keep         # WRITES the same image to the main slot, for every power-on
+.\loop\fr.ps1 frameo       # WRITES Frameo's startup back to both slots and starts it
 ```
 
-`loop/slot.sh` finds the slot by name, then checks its place and size and the image's
-checksum. **Never use partition numbers:** recovery is `mmcblk0p6` under Frameo but
-`mmcblk0p7` in our OS, where `p6` is Frameo's own slot. It reads the slot back afterwards.
+`check` and `keep-check` do everything except the write. `keep` refuses an image that is
+not in the recovery slot, so always `install` first and see it work.
+
+## If it does not start
+
+1. USB still answers: `adb reboot recovery` starts the spare copy.
+2. Or `adb reboot loader`, then use the tools in [RECOVERY.md](RECOVERY.md). Tested from our OS.
+3. **Not tested:** reaching the loader when neither slot starts.
+
+`loop/slot.sh` finds slots by name, then checks place, size and checksum, and reads back.
+**Never use partition numbers.** Recovery is `mmcblk0p6` when the main slot started and
+`mmcblk0p7` when recovery did, where `p6` is the main slot.
 
 ## What is in the image
 
@@ -50,6 +50,5 @@ time zone).
 
 ## Next
 
-1. Take over Frameo's `boot` slot (12 MB; the image is 10.0 MB), so it starts at every
-   power-on. Keep a copy in `recovery` as the spare.
-2. Replace the kernel with our own code, the real bare metal.
+Replace the kernel with our own code, starting it from the recovery slot with the working
+OS in the main slot. First the screen, then touch, then storage and USB.

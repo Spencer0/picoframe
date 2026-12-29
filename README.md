@@ -20,6 +20,10 @@ then move the same code to bare metal.
 - `CUSTOM_OS_PLAN.md`: the full plan. Written before testing; the README and docs win where they differ.
 - `firmware-backup/`: stock firmware. Not in git.
 
+**The frame now starts straight into our OS, not Frameo.** `run os` swaps in a new build
+until the next restart; [docs/BOOT.md](docs/BOOT.md) covers making it permanent and going
+back. Notes below about pausing Android apply only if Frameo is put back.
+
 ## The home screen
 
 ```powershell

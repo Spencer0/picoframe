@@ -2,9 +2,9 @@
 #include "gfx.h"
 #include "plat.h"
 
-enum { CW = 380, CH = 268, TOP = 216, GAP = 24, N = 6, OTHER = -1, X0 = (W - 3 * CW - 2 * GAP) / 2 };
+enum { CW = 285, CH = 268, TOP = 216, GAP = 20, COLS = 4, N = 7, OTHER = -1, X0 = (W - COLS * CW - (COLS - 1) * GAP) / 2 };
 static const struct { int app; const char *name; uint32_t color; } cards[N] = {
-    {CLOCK, "Clock", 0x3d5afe}, {WEATHER, "Weather", 0x1f9bd6}, {G2048, "2048", 0xf2a33a},
+    {WEB, "Web", 0xe8643c}, {CLOCK, "Clock", 0x3d5afe}, {WEATHER, "Weather", 0x1f9bd6}, {G2048, "2048", 0xf2a33a},
     {MONITOR, "System", 0x1fa37a}, {CODE, "Code", 0x8a4fd8}, {OTHER, "", 0x5a6478}}; // the last only where there is another system
 static uint64_t sure_until; // the last card asks for a second tap
 enum { GEAR = 100, GX = W - X0 - 84, GY = 82, GS = 84 }; // the settings button, next to the date
@@ -26,8 +26,8 @@ void date_text(const Clock *c, char *out) {
     put_num(out, c->mday, 1);
 }
 
-static int card_x(int i) { return X0 + (i % 3) * (CW + GAP); }
-static int card_y(int i) { return TOP + (i / 3) * (CH + GAP); }
+static int card_x(int i) { return X0 + (i % COLS) * (CW + GAP); }
+static int card_y(int i) { return TOP + (i / COLS) * (CH + GAP); }
 
 static int count(void) { return plat_other() ? N : N - 1; }
 
@@ -78,6 +78,14 @@ static void icon(int app, int cx, int cy) {
             int x = cx - 70 + (i & 1) * 72, y = cy - 70 + (i >> 1) * 72;
             gfx_round(x, y, 68, 68, 14, c[i], 255);
             gfx_text(F_UI, x + 34, y + 34 + gfx_cap(F_UI) / 2, CENTER, t[i], i < 2 ? 0x6a4a1c : 0xffffff, 255);
+        }
+    } else if (app == WEB) { // a globe
+        gfx_round(cx - 62, cy - 62, 124, 124, 62, 0xffffff, 255);
+        gfx_round(cx - 53, cy - 53, 106, 106, 53, 0xe8643c, 255);
+        gfx_fill(cx - 4, cy - 58, 8, 116, 0xffffff, 255), gfx_fill(cx - 58, cy - 4, 116, 8, 0xffffff, 255);
+        for (int s = -1; s < 2; s += 2) for (int i = -5; i < 5; i++) {
+            float a = i / 5.0f, b = (i + 1) / 5.0f;
+            gfx_line(cx + s * 30 * (1 - a * a), cy + 57 * a, cx + s * 30 * (1 - b * b), cy + 57 * b, 7, 0xffffff, 255);
         }
     } else if (app == MONITOR) {
         static const uint8_t h[5] = {44, 78, 60, 112, 92};

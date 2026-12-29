@@ -10,8 +10,8 @@ typedef struct {
     int (*draw)(uint64_t now, int force); // 1 if it changed the picture
 } App;
 
-extern const App home_app, clock_app, g2048_app, weather_app, monitor_app, code_app, settings_app;
-enum { HOME, CLOCK, G2048, WEATHER, MONITOR, CODE, SETTINGS, APPS };
+extern const App home_app, clock_app, g2048_app, weather_app, monitor_app, code_app, settings_app, web_app;
+enum { HOME, CLOCK, G2048, WEATHER, MONITOR, CODE, SETTINGS, WEB, APPS };
 extern const char *const app_names[APPS]; // for the command line
 
 void app_start(int which, uint64_t now);
@@ -45,6 +45,10 @@ void draw_home_button(int a, int pressed);
 int hits(int x, int y, int rx, int ry, int rw, int rh);
 char *put_num(char *s, unsigned v, int min_digits); // returns the end
 void sky(int minute_of_day, uint32_t *top, uint32_t *bottom);
+
+int web_busy(void); // still loading or rolling
+void web_go(const char *url);
+void web_show(const char *html, int n);
 
 // 2048 rules, separate from drawing so they can be tested on the PC.
 typedef struct { uint8_t from, to, val, merged; } Slide;

@@ -1,8 +1,8 @@
 #include "app.h"
 #include "gfx.h"
 
-static const App *const apps[] = {&home_app, &clock_app, &g2048_app, &weather_app, &monitor_app, &code_app, &settings_app};
-const char *const app_names[APPS] = {"home", "clock", "2048", "weather", "monitor", "code", "settings"};
+static const App *const apps[] = {&home_app, &clock_app, &g2048_app, &weather_app, &monitor_app, &code_app, &settings_app, &web_app};
+const char *const app_names[APPS] = {"home", "clock", "2048", "weather", "monitor", "code", "settings", "web"};
 static int cur, next = -1, force, corner, home_down;
 
 int hits(int x, int y, int rx, int ry, int rw, int rh) { return x >= rx && x < rx + rw && y >= ry && y < ry + rh; }

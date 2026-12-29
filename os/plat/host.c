@@ -11,6 +11,11 @@
 static Clock fake = {2026, 11, 28, 1, 14, 8, 37, 900};
 static struct { char name[16]; char data[512]; int len; } files[8];
 static int fails, checks;
+void check(int ok, int line, const char *what) {
+    checks++;
+    if (!ok) fails++, printf("FAILED web_test line %d: %s\n", line, what);
+}
+void test_web(const char *dir, uint64_t now);
 
 void plat_clock(Clock *c) { *c = fake; }
 void plat_log(const char *s) { puts(s); }
@@ -59,7 +64,7 @@ void plat_stats(Stats *s) {
 
 #define TAP(x, y) (app_touch(DOWN, x, y, now), app_touch(UP, x, y, now))
 
-static void shot(const char *dir, const char *name) {
+void shot(const char *dir, const char *name) {
     char path[300];
     snprintf(path, sizeof path, "%s/%s.ppm", dir, name);
     FILE *f = fopen(path, "wb");
@@ -139,10 +144,10 @@ int main(int argc, char **argv) {
     shot(dir, "clock24");
     app_touch(DOWN, 60, 60, now), app_touch(UP, 60, 60, now); // home
     app_draw(now);
-    app_touch(DOWN, 880, 450, now), app_touch(MOVE, 700, 100, now), app_touch(UP, 700, 100, now);
+    app_touch(DOWN, 1000, 450, now), app_touch(MOVE, 700, 100, now), app_touch(UP, 700, 100, now);
     app_draw(now);
     shot(dir, "home_evening"); // sliding off a card must not open it
-    app_touch(DOWN, 880, 450, now), app_touch(UP, 880, 450, now);
+    app_touch(DOWN, 1000, 450, now), app_touch(UP, 1000, 450, now);
     app_draw(now);
 
     // Play a whole game by swiping, and check the saved state adds up each move.
@@ -188,7 +193,7 @@ int main(int argc, char **argv) {
     CHECK(g.score == 0 && g.best >= old.score);
 
     // Every card opens its own app, and the corner always leads home.
-    static const int cx[5] = {236, 640, 1044, 236, 640}, cy[5] = {350, 350, 350, 640, 640};
+    static const int cx[5] = {487, 792, 1097, 182, 487}, cy[5] = {350, 350, 350, 640, 640};
     static const char *const names[5] = {"card_clock", "card_weather", "card_2048", "card_system", "card_code"};
     uint32_t *pic[6];
     app_start(HOME, now);
@@ -202,6 +207,8 @@ int main(int argc, char **argv) {
         if (i < 5) TAP(60, 60);
         app_draw(now);
     }
+
+    test_web(dir, now);
 
     // Weather: a damaged line must not replace good data.
     link_up = 1;
@@ -401,14 +408,14 @@ int main(int argc, char **argv) {
     app_draw(now);
     memcpy(scr, gfx_px, W * H * 4);
     app_touch(DOWN, 600, 300, now);
-    CHECK(app_draw(now) == 1 && gfx_right - gfx_left == 380 && gfx_bottom - gfx_top == 268);
+    CHECK(app_draw(now) == 1 && gfx_right - gfx_left == 285 && gfx_bottom - gfx_top == 268);
     int same = 0;
     for (int i = 0; i < W * H; i++) {
         int x = W - 1 - i / H, y = i % H;
         if (hits(x, y, gfx_left, gfx_top, gfx_right - gfx_left, gfx_bottom - gfx_top)) same += gfx_px[i] == scr[i];
         else bad += gfx_px[i] != scr[i];
     }
-    CHECK(!bad && same < 380 * 268 / 2);
+    CHECK(!bad && same < 285 * 268 / 2);
     memcpy(part, gfx_px, W * H * 4);
     app_redraw();
     app_draw(now);

@@ -58,7 +58,10 @@ int json_text(const char *s, char *out, int size) { // the string at s, as plain
             if (!*s) break;
         }
         if ((c >= ' ' && c < 127) || c == '\n') out[n++] = c;
-        else if ((unsigned char)c >= 0xc0) out[n++] = (unsigned char)c == 0xe2 ? '-' : '?'; // the rest of the letter follows, and is dropped
+        else if ((unsigned char)c == 0xe2 && (unsigned char)s[1] == 0x80 && s[2]) { // curly quotes, and dashes
+            unsigned char k = (unsigned char)s[2];
+            out[n++] = k == 0x98 || k == 0x99 ? '\'' : k == 0x9c || k == 0x9d ? '"' : '-';
+        } else if ((unsigned char)c >= 0xc0) out[n++] = (unsigned char)c == 0xe2 ? '-' : '?'; // the rest of the letter follows, and is dropped
     }
     out[n] = 0;
     return n;

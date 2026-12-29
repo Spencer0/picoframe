@@ -45,7 +45,7 @@ static const char *rooms(int living, int all) {
     return b;
 }
 static const char lights[] = "{\"1\":{\"state\":{\"on\":true,\"bri\":254,\"alert\":\"select\",\"reachable\":true},\"type\":\"Extended color light\",\"name\":\"Lamp \\\"A\\\"\"},"
-                             "\"12\":{\"state\":{\"on\":true,\"reachable\":false},\"name\":\"Hall\"}}";
+                             "\"12\":{\"state\":{\"on\":true,\"reachable\":false},\"name\":\"Ann\xe2\x80\x99s Hall\"}}";
 
 void test_hue(const char *dir, uint64_t now) {
     // Nobody there, then the bridge, then its button.
@@ -73,7 +73,7 @@ void test_hue(const char *dir, uint64_t now) {
     CHECK(ASKED("GET", "/abc-DEF123/lights") && !have);
     REPLY(lights), STEP();
     CHECK(have && count[0] == 2 && things[0][0].on && things[0][0].some && things[0][1].id == 82);
-    CHECK(count[1] == 2 && things[1][1].id == 12 && !things[1][1].there && !strcmp(things[1][0].name, "Lamp \"A\""));
+    CHECK(count[1] == 2 && things[1][1].id == 12 && !strcmp(things[1][1].name, "Ann's Hall") && !things[1][1].there && !strcmp(things[1][0].name, "Lamp \"A\""));
     shot(dir, "lights_rooms");
 
     // A tap shows at once and is sent. An answer from before the tap does not undo it.

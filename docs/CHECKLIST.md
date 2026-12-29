@@ -57,7 +57,7 @@ Done on 29 Dec 2026. What is left needs hands on the frame.
 
 ## Whenever we feel like it
 
-- [ ] Lights on a Hue Bridge: rooms and lights on and off. Built; finds the real bridge, still to be let in
+- [x] Lights on a Hue Bridge: rooms and lights on and off
 - [ ] Lights: brightness and colour
 - [ ] More games, photo slideshow, night mode
 - [x] Settings: a smooth picture without tearing, or the quickest answer to a touch

@@ -384,9 +384,9 @@ int weather_card(int x, int y, int cw, int ch, int in, int alpha) {
     gfx_round(x + in, y + in, cw - 2 * in, ch - 2 * in, 44, sky, alpha);
     char s[24];
     temp(s, w.now);
-    int font = gfx_text_w(F_TITLE, s) > 136 ? F_DATE : F_TITLE, wide = 112 + gfx_text_w(font, s) + 26, left = x + (cw - wide) / 2;
-    weather_icon(left + 46, y + 88 + (c > 48 ? -6 : 0), 0.8f, c, w.day);
-    temp_text(font, left + 112, y + 88 + gfx_cap(font) / 2, LEFT, w.now);
+    int font = gfx_text_w(F_TITLE, s) > 136 ? F_DATE : F_TITLE, wide = 96 + gfx_text_w(font, s) + 28, left = x + (cw - wide) / 2;
+    weather_icon(left + 40, y + 88 + (c > 48 ? -6 : 0), 0.68f, c, w.day);
+    temp_text(font, left + 96, y + 88 + gfx_cap(font) / 2, LEFT, w.now);
     const char *say = words(c, w.day), *then = next_change(s);
     gfx_text(F_UI, x + cw / 2, y + 190, CENTER, say, 0xffffff, 255);
     if (then) gfx_text(F_UI, x + cw / 2, y + 234, CENTER, then, 0xffffff, 190);

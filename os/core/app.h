@@ -26,6 +26,7 @@ void app_line(const char *line); // one line of text from the PC bridge
 void weather_line(const char *line);
 void code_line(const char *line);
 void weather_icon(float cx, float cy, float s, int code, int day);
+int app_turned(void); // 1 if it was upside down last time, for the first picture
 int app_tilt(int up, uint64_t now); // up: -1000 to 1000, gravity along the screen. 1 when upside down
 int app_secret(void); // 1 while a password is being typed: keep touches out of the log
 int settings_secret(void);

@@ -96,14 +96,22 @@ int redraw_next(int all) {
 
 // Turns the picture after half a second clearly the other way up. Lying flat, or
 // standing on a short side, keeps it as it was.
+static int flipped;
+
+int app_turned(void) {
+    int was;
+    if (plat_load("turned", &was, sizeof was)) flipped = was == 1;
+    return flipped;
+}
+
 int app_tilt(int up, uint64_t now) {
-    static int flipped;
     static uint64_t since;
     int want = up > 250 ? 0 : up < -250 ? 1 : flipped;
     if (want == flipped) since = 0;
     else if (!since) since = now;
     else if (now - since >= 500000) {
         flipped = want;
+        plat_save("turned", &flipped, sizeof flipped);
         since = 0;
         force = 1;
     }

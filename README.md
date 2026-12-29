@@ -80,7 +80,7 @@ python bridge\bridge.py login
   the web, and build and start new versions on the frame. So whoever can touch the frame while the
   bridge runs can have commands run on this PC. `docs/AGENT.md` is what it is told.
 - **What holds it back:** your own Claude Code rules, and a list in `bridge/bridge.py` that refuses
-  writing the main slot or the loader. That stops mistakes; it is not a wall.
+  writing the loader, and the slots except through `fr.ps1 kernel`. That stops mistakes; it is not a wall.
 - **Who can talk to it:** only programs on this PC or the frame that hold a random key,
   made fresh each time the bridge starts.
 - **Tests:** `python bridge\test_bridge.py` uses a stand-in agent.

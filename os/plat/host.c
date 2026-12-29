@@ -456,8 +456,9 @@ int main(int argc, char **argv) {
     CHECK(app_tilt(900, now + 450000) == 0 && app_tilt(-900, now + 500000) == 0); // a bump starts it over
     CHECK(app_tilt(-900, now + 900000) == 0 && app_tilt(-900, now + 1000000) == 1);
     CHECK(app_draw(now) == 1); // everything is redrawn
+    CHECK(app_turned() == 1);
     CHECK(app_tilt(0, now + 2000000) == 1 && app_tilt(200, now + 9000000) == 1);
-    CHECK(app_tilt(600, now + 9100000) == 1 && app_tilt(600, now + 9700000) == 0);
+    CHECK(app_tilt(600, now + 9100000) == 1 && app_tilt(600, now + 9700000) == 0 && app_turned() == 0);
     // Flipped copy: each point lands diagonally opposite, and a partial copy leaves the rest alone.
     uint32_t *scr = malloc(W * H * 4), *part = malloc(W * H * 4);
     gfx_left = 0;

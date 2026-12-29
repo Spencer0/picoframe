@@ -19,15 +19,15 @@ Run these from the repository root:
     python -I tools-src/mkkernel.py test         everything in an emulator, about 70 s
     python -I tools-src/pctest.py                the apps, browser and network on the PC, about 10 s
 
-- `try` writes nothing to the frame. A restart brings back the version in the spare slot, so a bad
-  build is harmless: the watchdog restarts a hung kernel within 30 s, into Linux.
+- `try` writes nothing to the frame. A restart brings back the stored version, so a bad
+  build is harmless: the watchdog restarts a hung kernel by itself, into the version in the main slot.
 - `try` restarts the OS under this chat. The chat comes back by itself, so just carry on.
 - After a change to drawing or an app: `try`, then `shot`, and look. After a change in os/kernel/: `test` first.
 - To keep a version for good: `powershell -File loop/fr.ps1 kernel` with the PowerShell tool as
-  `./loop/fr.ps1 kernel`. It goes through Linux, writes the spare slot and takes about a minute. Do it
-  when asked to keep or save a version.
-- If the frame is in Linux (`adb devices` shows a serial number, not `picoframe`), `adb reboot recovery`
-  starts our kernel from the spare slot. adb is in %LOCALAPPDATA%/Android/Sdk/platform-tools.
+  `./loop/fr.ps1 kernel`. It goes through Linux, writes the main slot, which starts at power-on, and takes about
+  a minute. Do it when asked to keep or save a version, and only with one that `try` has shown to work.
+- If the frame is in Linux (`adb devices` shows a serial number, not `picoframe`), `adb reboot`
+  starts our kernel from the main slot. adb is in %LOCALAPPDATA%/Android/Sdk/platform-tools.
 
 ## Where things are
 
@@ -57,8 +57,8 @@ Speed is the point of this OS: a touch is answered in 3 to 6 ms. Redraw only wha
 
 The frame can always be rescued as long as these are left alone:
 
-- Never write the main slot (`boot`), the loader, `uboot`, `resource` or any partition by hand. So no
-  `fr.ps1 keep`, `logo` or `frameo`, no xrock, and no dd to /dev/block. The only write is `fr.ps1 kernel`.
+- Never write the slots (`boot`, `recovery`), the loader, `uboot`, `resource` or any partition by hand. So no
+  `fr.ps1 install`, `keep`, `logo` or `frameo`, no xrock, and no dd to /dev/block. The only write is `fr.ps1 kernel`.
 - The storage code only writes its own area. Do not widen it or weaken its checks (os/kernel/store.c).
 - Do not raise the processor's clock or voltage beyond what is there.
 - firmware-backup/ is the only copy of the maker's software: never change it.

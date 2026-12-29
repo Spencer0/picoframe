@@ -1,22 +1,22 @@
-# Starting straight into our OS
+# The Linux version, and the startup slots
 
-**Status: our OS starts by default.** Since 28 Dec 2026 the main slot (`boot`) and the
-spare (`recovery`) hold the same image. The home screen is up about 5.5 s after Linux starts.
+**Status: this is the spare.** Since 29 Dec 2026 the main slot (`boot`) holds our own kernel,
+[KERNEL.md](KERNEL.md), and the spare (`recovery`) this Linux version. The home screen is up about 5.5 s after Linux starts.
 Frameo's files are still in `system` and `userdata`; its startup is only in our backup.
 
 ```powershell
 .\loop\fr.ps1 run os       # build and swap in a program, until the next restart
 .\loop\fr.ps1 install      # WRITES that build to the recovery slot and starts it once
-.\loop\fr.ps1 keep         # WRITES the same image to the main slot, for every power-on
+.\loop\fr.ps1 keep         # WRITES the same image to the main slot, instead of our kernel
 .\loop\fr.ps1 frameo       # WRITES Frameo's startup back to both slots and starts it
 ```
 
-`check` and `keep-check` do everything except the write. `keep` refuses an image that is
-not in the recovery slot, so always `install` first and see it work.
+`check` and `keep-check` do everything except the write. The main slot is only written while Linux
+runs from the spare, or with the image the spare holds. `install` replaces the way back, so it is rarely needed.
 
 ## If it does not start
 
-1. USB still answers: `adb reboot recovery` starts the spare copy.
+1. `adb reboot recovery` starts Linux from the spare. Our kernel does that by itself when it fails.
 2. Or `adb reboot loader`, then use the tools in [RECOVERY.md](RECOVERY.md). Tested from our OS.
 3. **Not tested:** reaching the loader when neither slot starts.
 
@@ -68,5 +68,4 @@ Partitions start 8192 sectors later than the loader's `mtdparts` list says. The 
 
 ## Next
 
-Our own kernel, without Linux, is built and tested on the PC: [KERNEL.md](KERNEL.md).
-It runs on the frame from the recovery slot.
+Our own kernel, without Linux, has taken over: [KERNEL.md](KERNEL.md).

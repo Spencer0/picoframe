@@ -81,6 +81,10 @@ void klog(const char *f, ...) {
 
 // ---- faults --------------------------------------------------------------
 
+// How we were started. When the system in the startup slot fails, Linux is next. When another
+// one does, the one in the slot is.
+static int started_as, opened_app = -1, flipped;
+
 static void show_fault(const char *what, uint32_t pc, uint32_t addr) {
     if (!screen_on) return;
     char line[24], *p = line;
@@ -94,8 +98,8 @@ static void show_fault(const char *what, uint32_t pc, uint32_t addr) {
     }
     *p = 0;
     gfx_text(F_MONO, 80, 350, LEFT, line, 0xffffff, 255);
-    gfx_text(F_UI, 80, 430, LEFT, "Going back to the working OS", 0xffffff, 200);
-    gfx_copy(live, 0);
+    gfx_text(F_UI, 80, 430, LEFT, started_as == RUN_SLOT ? "Starting Linux" : "Starting again", 0xffffff, 200);
+    gfx_copy(live, flipped);
     dsb();
     wait_us(12000000);
 }
@@ -104,7 +108,7 @@ void kfault(int kind, uint32_t *r, uint32_t spsr) {
     static int again;
     static const char *const names[8] = {"reset", "undefined instruction", "supervisor call", "bad jump",
                                          "bad memory access", "unused", "interrupt", "fast interrupt"};
-    if (again++) restart(0);
+    if (again++) restart(started_as != RUN_SLOT);
     uint32_t dfsr, dfar, ifsr, ifar;
     CP_R(dfsr, 0, c5, c0, 0);
     CP_R(ifsr, 0, c5, c0, 1);
@@ -115,7 +119,7 @@ void kfault(int kind, uint32_t *r, uint32_t spsr) {
     for (int i = 0; i < 13; i += 4) klog("r%d: %x %x %x %x", i, r[i], r[i + 1], r[i + 2], i < 12 ? r[i + 3] : 0);
     show_fault(names[kind & 7], r[13], kind == 4 ? dfar : ifar);
     store_end();
-    restart(0);
+    restart(started_as != RUN_SLOT);
 }
 
 // ---- memory --------------------------------------------------------------
@@ -270,7 +274,7 @@ void plat_stats(Stats *s) {
 
 // ---- the main loop -------------------------------------------------------
 
-static int flipped, urgent, held_x, held_y;
+static int urgent, held_x, held_y;
 static uint64_t press_at, hold_since;
 static int log_shown, long_hold;
 static uint32_t late;
@@ -355,10 +359,10 @@ void tap(int x, int y) {
 }
 
 static void leave(const char *why) {
-    klog("%s, going back to %s", why, leave_to == TO_LOADED ? "a new kernel" : leave_to ? "our kernel" : "the working OS");
+    klog("%s, going back to %s", why, leave_to == TO_LOADED ? "a new kernel" : leave_to ? "our kernel" : "Linux");
     gfx_clip(0, 0, W, H);
     gfx_fill(0, 0, W, H, 0x101a38, 255);
-    gfx_text(F_DATE, W / 2, H / 2, CENTER, leave_to ? "Starting again" : "Going back to the working OS", 0xffffff, 255);
+    gfx_text(F_DATE, W / 2, H / 2, CENTER, leave_to ? "Starting again" : "Starting Linux", 0xffffff, 255);
     gfx_copy(live, flipped);
     dsb();
     store_end();
@@ -445,14 +449,14 @@ static void poll(void) {
         // Let the app see the finger go, somewhere harmless.
         if (hold) app_touch(UP, -1, -1, now_us());
         log_shown = !log_shown;
-        if (log_shown) show_log("Tap to go back. Hold for 4 seconds to restart into the working OS.");
+        if (log_shown) show_log("Tap to go back. Hold for 4 seconds to start Linux.");
         else app_redraw();
     }
     if (touch_state == TOUCH_FAILED) {
         if (!failed_at) {
             failed_at = now_us();
-            show_log("Touch did not start. Restarting into the working OS in 30 seconds.");
-        } else if (now_us() - failed_at > 30000000) leave("no touch");
+            show_log("Touch did not start. Restarting in 30 seconds.");
+        } else if (now_us() - failed_at > 30000000) leave_to = started_as == RUN_SLOT ? TO_LINUX : TO_OURS, leave("no touch");
         log_shown = 1;
     }
 }
@@ -499,24 +503,26 @@ static void stress(void) {
 
 #if TEST == 3
 #define TEST_CRASH if (now_us() > 2000000) *(volatile int *)0x00000040 = 1;
+#elif defined(HANG_AT) // to try the watchdog on the frame: KERNEL_FLAGS=-DHANG_AT=20000000
+#define TEST_CRASH if (now_us() > HANG_AT) { aim(0); for (;;) {} }
 #else
 #define TEST_CRASH
 #endif
 
 static __attribute__((noreturn)) void run(void) {
     uint32_t pictures = 0, draw_us = 0, draw_max = 0, copy_us = 0;
-    int how = (STAY[2] & 0xffffff00) == STARTED_AS ? (int)(STAY[2] & 3) : RUN_SLOT;
+    int how = started_as;
     static const char *const ways[4] = {"startup slot", "PC", "internet", "storage"};
     klog("this system came from the %s", ways[how]);
     kept_begin(how, (int)STAY[3], STAY[4]);
-    STAY[2] = 0;
     if (how == RUN_SLOT) {
         store_open();
         if (!test_us) kept_start(*(volatile const uint32_t *)&build_time);
     }
     uint64_t report = now_us() + 10000000;
-    app_start(STAY[0] == 0x59415453 && STAY[1] < APPS ? (int)STAY[1] : HOME, now_us());
-    STAY[0] = 0;
+    flipped = app_turned();
+    if (flipped) klog("upside down, as last time");
+    app_start(opened_app >= 0 ? opened_app : HOME, now_us());
     int stressed = 0;
 #if TEST >= 10
     wifi_report(0);
@@ -585,11 +591,15 @@ void kmain(uint32_t *boot) {
 #ifdef VIRT
     model_start();
 #endif
-    aim_for_linux();
+    // Read once and wiped: after a failure they must not be there for the next one.
+    if ((STAY[2] & 0xffffff00) == STARTED_AS) started_as = (int)(STAY[2] & 3);
+    if (STAY[0] == 0x59415453 && STAY[1] < APPS) opened_app = (int)STAY[1];
+    STAY[0] = STAY[2] = 0;
+    aim(started_as != RUN_SLOT);
     watchdog_start();
     for (uint32_t i = 0; i < LOG_SIZE; i += 4) *(volatile uint32_t *)(LOG_AT + i) = 0;
     description = boot[2];
-    klog("picoframe kernel");
+    klog("picoframe kernel. If it fails, %s starts", started_as == RUN_SLOT ? "Linux" : "the system in the slot");
 #ifdef VIRT
     arith_check();
 #endif
@@ -611,7 +621,7 @@ void kmain(uint32_t *boot) {
         dsb();
         a = ticks();
         for (volatile int i = 0; i < 100000; i++) {}
-        if (ticks() == a) restart(0); // nothing here works without time
+        if (ticks() == a) restart(started_as != RUN_SLOT); // nothing here works without time
     }
     boot_ticks = ticks();
 

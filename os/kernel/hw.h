@@ -37,7 +37,7 @@ static inline void wr(uint32_t a, uint32_t v) { *(volatile uint32_t *)a = v; }
 enum { CRU = 0x20000000, GRF = 0x20008000, PMU = 0x100a0000, WDT = 0x2004c000, PWM = 0x20050000, TIMER5 = 0x200440a0,
        VOP = 0x1010e000, GPIO2 = 0x20084000, I2C = 0x20072000 };
 
-void aim_for_linux(void);
+void aim(int ours); // what starts if we crash or hang: our kernel in the main slot, or Linux in the spare
 void speed_up(void);
 __attribute__((noreturn)) void restart(int ours); // into Linux, or into our kernel again
 void watchdog_start(void);

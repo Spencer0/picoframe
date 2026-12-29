@@ -1,8 +1,8 @@
 # On the frame, as root. Writes startup slots, and never any other partition.
 #   slot.sh recovery check|write MD5   slot.img into the recovery slot
 #   slot.sh boot check|write MD5       slot.img into the main slot, used at every power-on
-# For the main slot, the image must be one that is already in the recovery slot (so it
-# has been tried), or Frameo's original.
+# The main slot is only written while Linux runs from the recovery slot, so there is a way back
+# that has just been seen working. Or with the same image as the recovery slot, or Frameo's original.
 D=/data/local/tmp/fr
 F=$D/slot.img
 FRAMEO=1b632f0ec3e843622b8d39dd4e9aa4fd
@@ -28,9 +28,16 @@ find_slot() {
 [ "$(cat $F | sum)" = "$3" ] || fail "the image arrived damaged"
 [ "$(dd if=$F bs=8 count=1 2>/dev/null)" = "ANDROID!" ] || fail "not a startup image"
 N=$(($(stat -c %s $F) / 16384))
-if [ "$1" = boot ] && [ "$3" != $FRAMEO ]; then
+started_from_recovery() { # its partition is number 7 then, and 6 when the main slot started
     find_slot recovery
-    [ "$(dd if=$P bs=16384 count=$N 2>/dev/null | sum)" = "$3" ] || fail "try this image in the recovery slot first"
+    [ "$DEV" = mmcblk0p7 ]
+}
+if [ "$1" = boot ] && started_from_recovery; then
+    [ "$(dd if=$P bs=8 count=1 2>/dev/null)" = "ANDROID!" ] || fail "the recovery slot is empty"
+    echo "Linux runs from the recovery slot"
+elif [ "$1" = boot ] && [ "$3" != $FRAMEO ]; then
+    find_slot recovery
+    [ "$(dd if=$P bs=16384 count=$N 2>/dev/null | sum)" = "$3" ] || fail "start Linux from the recovery slot first (adb reboot recovery)"
     echo "the recovery slot holds the same image"
 fi
 find_slot $1

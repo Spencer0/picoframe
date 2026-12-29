@@ -46,17 +46,16 @@ void speed_up(void) {
 
 // ---- restart and watchdog ------------------------------------------------
 
-// U-Boot reads this after a restart. This value is a normal start; the request for
-// the recovery slot that brought us here must not stay.
-void aim_for_linux(void) {
-    wr(PMU + 0x38, 0x5242c300);
+// U-Boot reads this after a restart, also one by the watchdog: the main slot, where we are, or the
+// spare one, where Linux is. Without power it is forgotten, and the main slot starts.
+void aim(int ours) {
+    wr(PMU + 0x38, ours ? 0x5242c300 : 0x5242c303);
     wr(PMU + 0x3c, 0);
     dsb();
 }
 
 void restart(int ours) {
-    aim_for_linux();
-    if (ours) wr(PMU + 0x38, 0x5242c303);
+    aim(ours);
     wr(CRU + 0x40, 0x11010000); // clocks to the slow crystal first
     dsb();
     wr(CRU + 0x104, 0xeca8);

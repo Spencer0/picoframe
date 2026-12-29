@@ -1,23 +1,30 @@
 # Our own kernel
 
-**Status: runs on the frame since 28 Dec 2026, from the recovery slot.** Power-on still starts
-the Linux version in the main slot. 1.8 MB with every
+**Status: starts at power-on since 29 Dec 2026, from the main slot.** The Linux version is in the
+spare (`recovery`) slot, for when something goes wrong. 1.8 MB with every
 app, against 6.8 MB for the maker's Linux alone.
 
 ```powershell
 python -I tools-src\mkkernel.py test    # run it on this PC, with faults too
 .\loop\fr.ps1 kernel-check              # build it and check the slot, writing nothing
-.\loop\fr.ps1 kernel                    # WRITES it to the recovery slot and starts it once
+.\loop\fr.ps1 kernel                    # WRITES it to the main slot and starts it. `try` it first
 python -I tools-src\mkkernel.py try     # build it and start it from memory in 2 s, writing nothing
 .\loop\fr.ps1 kernel-test 45           # WRITES it, runs it 45 s with a drawing test, comes back, prints its log
 .\loop\fr.ps1 kernel-log                # afterwards: what it did
 ```
 
-The working OS stays in the main slot. The kernel asks for a normal start before it does
-anything else, so any restart leads back there: hold the screen for 4 seconds for the
-report and 4 more to leave, hold the power button, or pull the plug. A crash shows itself
-for 12 seconds and restarts, no touch chip restarts after 30, and a hang is ended by the
-watchdog. `kernel` replaces the spare copy of the working OS; `install` puts it back.
+The first thing the kernel does is say what starts if it fails (`aim` in `frame.c`):
+
+- **The system in the main slot fails:** Linux, from the spare slot. A fetched, stored or trial system
+  fails: the one in the main slot. A crash shows itself for 12 seconds first, a touch chip that does
+  not answer gets 30, and a hang is ended by the watchdog.
+- **To go to Linux:** hold the screen for 4 seconds for the report and 4 more to leave, or hold the power button.
+- **To come back from Linux:** pull the plug and put it back, or `adb reboot`.
+- `kernel` writes the main slot only while Linux runs from the spare (`loop/slot.sh` checks).
+- The main slot is 12 MB, so our image has an empty ramdisk: 2 MB in all.
+
+Seen on the frame: a build made to hang ended up in the spare slot, both before and after the swap.
+`KERNEL_FLAGS=-DHANG_AT=5000000` with `mkkernel.py try` makes one. Run `mkkernel.py` again after it.
 
 ## What works
 
@@ -99,7 +106,7 @@ the PC's own `adb` and `bridge/bridge.py` to work unchanged, with no driver to i
 adb shell log              # everything our kernel has noted so far
 adb shell touch 1000 350   # press the screen there (1280 x 800)
 adb exec-out shot          # the picture as it is drawn: 800 x 1280, 4 bytes a dot, on its side
-adb shell linux            # restart into Linux; "again" restarts our kernel
+adb shell linux            # restart into Linux; "again" or adb reboot restarts our kernel
 ```
 
 - `loop\fr.ps1` does `linux` by itself when a command needs it. Writing a new kernel to the slot still goes through Linux.
@@ -143,7 +150,7 @@ is blank in our backup. The Linux version keeps its own saves elsewhere; the two
 ## Facts, from the maker's kernel in our backup
 
 - U-Boot loads us at 0x60408000. We move to 0x70000000. RAM is 1 GB from 0x60000000.
-- Restart: PMU+0x38 = 0x5242c300 (normal; ...03 recovery, ...01 loader), PMU+0x3c = 0,
+- Restart: PMU+0x38 = 0x5242c300 (normal; ...03 recovery, ...01 loader; the watchdog leaves it alone), PMU+0x3c = 0,
   CRU+0x40 = 0x11010000, CRU+0x104 = 0xeca8. PMU 0x100a0000, CRU 0x20000000.
 - Screen controller 0x1010e000. 0x00 control, 0x20 picture address, 0x30 line length, 0x34
   and 0x38 sizes, 0x3c position (40, 16), 0x40 and 0x44 scale (0x1000 is 1), 0x90 = 1 applies.

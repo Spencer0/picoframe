@@ -43,7 +43,7 @@ TOOLS = "Bash,PowerShell,Read,Edit,Write,Glob,Grep,WebSearch,WebFetch"
 # What could leave the frame unable to start, or lose the only backup. A safety net, not a wall:
 # a program that the agent writes itself is not looked into.
 FORBIDDEN = ["%s(%s)" % (tool, what) for tool in ("Bash", "PowerShell") for what in (
-    "*xrock*", "*fr.ps1 keep*", "*fr.ps1 logo*", "*fr.ps1 frameo*", "*fr.ps1 stock*", "*/dev/block*", "*reboot bootloader*",
+    "*xrock*", "*fr.ps1 keep*", "*fr.ps1 install*", "*fr.ps1 logo*", "*fr.ps1 frameo*", "*fr.ps1 stock*", "*/dev/block*", "*reboot bootloader*",
     "*reboot loader*", "*git push*", "*git clean*", "*git reset --hard*")] + [
     "Edit(/firmware-backup/**)", "Write(/firmware-backup/**)"]
 QUIET = getattr(subprocess, "CREATE_NO_WINDOW", 0)

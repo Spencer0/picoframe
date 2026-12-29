@@ -49,12 +49,11 @@ The largest gap. The compiler does not need it, but everything that drops the PC
 
 ### 4. Ours starts first
 
-Can happen any time after a few days of normal use; nothing above waits for it.
+Done on 29 Dec 2026. What is left needs hands on the frame.
 
 - [ ] Pull the plug during use: scores still there
 - [ ] Power button works
-- [ ] A way from Linux to our system without the PC: after a power cut the frame is in Linux
-- [ ] Our kernel in the main slot, Linux in the spare
+- [x] Our kernel in the main slot, Linux in the spare. Pulling the plug is the way back from Linux
 
 ## Whenever we feel like it
 
@@ -62,5 +61,5 @@ Can happen any time after a few days of normal use; nothing above waits for it.
 - [x] Settings: a smooth picture without tearing, or the quickest answer to a touch
 - [ ] More settings: brightness, 12/24 hour
 - [ ] Faster 2048 (28 ms a full redraw), drawing on all four cores
-- [ ] Start the right way up at once, not turned a second later
+- [x] Start the right way up at once, not turned a second later
 - [ ] Clear out Frameo's leftover files

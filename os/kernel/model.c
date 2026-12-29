@@ -354,7 +354,7 @@ static void pc_heard(const uint32_t *m, const char *b) { // one whole message fr
         static const char hi[] = "OK\nTM 1900000000 -3600\nAI Ready\n";
         pc_msg("WRTE", 100, m[1], hi, sizeof hi - 1);
     }
-    if (is(m, "OKAY") && m[2] == 100 && phase == 8) phase++, klog("MODEL: the PC is done with %s", !LIFE ? "the first kernel" : touch_fw[0] == 2 && wifi_fw[0] == 0x5a && wifi_fw[65140] == 0x5a ? "the kernel it sent" : "a kernel without its chips' programs"), pc_open(6, LIFE ? "reboot:recovery" : "exec:run");
+    if (is(m, "OKAY") && m[2] == 100 && phase == 8) phase++, klog("MODEL: the PC is done with %s", !LIFE ? "the first kernel" : touch_fw[0] == 2 && wifi_fw[0] == 0x5a && wifi_fw[65140] == 0x5a ? "the kernel it sent" : "a kernel without its chips' programs"), pc_open(6, LIFE ? "reboot:" : "exec:run");
     if (is(m, "OKAY") && m[2] == 6 && !LIFE) pc_file(m[1]);
 }
 
@@ -864,8 +864,8 @@ void wr(uint32_t a, uint32_t v) {
     uint32_t *p = find(a, &masked);
     if (a >= GPIO2 && a < GPIO2 + 0x100) NEED(!(cru[0xf0 / 4] >> 11 & 1));
     if (a == CRU + 0x104) {
-        NEED(v == 0xeca8 && pmu[0x38 / 4] == (TEST == 9 ? 0x5242c303 : 0x5242c300));
-        klog("MODEL: restart into %s", TEST == 9 ? "our kernel" : "the working OS");
+        NEED(v == 0xeca8 && pmu[0x38 / 4] == (TEST == 9 ? 0x5242c300 : 0x5242c303));
+        klog("MODEL: restart into %s", TEST == 9 ? "our kernel" : "Linux");
         stop();
     }
     if (a == VOP + 0x10) {

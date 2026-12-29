@@ -2,7 +2,7 @@
 // needs no new driver or program. Only what we use of adb is here:
 //   adb shell log | shot | touch X Y | linux | again      see command()
 //   adb exec-in run < FILE                                a new kernel, started from memory: mkkernel.py try
-//   adb reboot [recovery]                                 to Linux, or to our kernel again
+//   adb reboot [recovery]                                 our kernel again, or Linux in the recovery slot
 //   adb push FILE .../bridge.key, adb reverse             what bridge/bridge.py does
 // The controller is a Synopsys DWC2, fed by hand without its DMA. Nothing here ever waits.
 #include "hw.h"
@@ -195,7 +195,7 @@ static void opened(const char *what, uint32_t remote) {
     if (!s) return quickly(CLSE, 0, remote);
     if ((t = after(what, "shell:")) || (t = after(what, "exec:"))) command(s, t);
     else if (after(what, "sync:")) s->kind = SYNC;
-    else if ((t = after(what, "reboot:"))) s->closing = 1, leave_soon(!!after(t, "recovery"));
+    else if ((t = after(what, "reboot:"))) s->closing = 1, leave_soon(after(t, "recovery") ? TO_LINUX : TO_OURS);
     else if ((t = after(what, "reverse:"))) {
         s->closing = 1;
         if (after(t, "forward:tcp:7777;tcp:7777")) reversed = 1, link_at = now_us() + 100000; // once the PC has noted it

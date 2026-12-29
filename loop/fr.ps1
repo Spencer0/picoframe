@@ -10,9 +10,9 @@
 #   loop\fr.ps1 keep                             WRITE that same image to the main slot, for every power-on
 #   loop\fr.ps1 keep-check                       the same checks as keep, without writing
 #   loop\fr.ps1 kernel-check                     build our own kernel and do everything 'kernel' does, except writing
-#   loop\fr.ps1 kernel                           WRITE our own kernel to the recovery slot, then start it once
+#   loop\fr.ps1 kernel                           WRITE our own kernel to the main slot, for every power-on. Linux must be in the recovery slot
 #   loop\fr.ps1 kernel-test 15                   the same, but it comes back to Linux by itself and prints its log
-#   loop\fr.ps1 kernel-log                       what our kernel did, once the frame is back in the working OS
+#   loop\fr.ps1 kernel-log                       what our kernel did, once the frame is back in Linux
 #   loop\fr.ps1 logo-check                       draw our power-on picture and check, without writing
 #   loop\fr.ps1 logo                             WRITE our power-on picture (add 'turned' if it is upside down)
 #   loop\fr.ps1 logo-stock                       WRITE the maker's power-on picture back
@@ -60,7 +60,7 @@ if ($Do -like 'logo*') {
     $head, $old, $new = $Matches[1..3]
 }
 
-function Wait-Linux { # 1 once the frame is back in the working OS
+function Wait-Linux { # 1 once the frame is back in Linux
     $t = Get-Date
     do { Start-Sleep 1; $up = @(& $adb devices | Select-Object -Skip 1) -match '^(?!picoframe|emulator-)\S+\s+(device|recovery)' } until ($up -or ((Get-Date) - $t).TotalSeconds -gt 120)
     if (-not $up) { 'The frame did not come back.'; exit 1 }
@@ -111,15 +111,14 @@ if ($Do -in 'check', 'install', 'keep-check', 'keep', 'kernel', 'kernel-check', 
     switch ($Do) {
         'check' { Set-Slot recovery check $ours }
         'install' { Set-Slot recovery write $ours; 'Restarting into our OS.'; & $adb reboot recovery }
-        'kernel-check' { Set-Slot recovery check "$root\build\kernel.img" }
+        'kernel-check' { Set-Slot boot check "$root\build\kernel.img" }
         'kernel' {
-            Set-Slot recovery write "$root\build\kernel.img"
-            'Starting our kernel. To leave it: adb shell linux, or hold the screen for 4 seconds, twice.'
-            'The spare copy of the working OS is gone until the next: loop\fr.ps1 install'
-            & $adb reboot recovery
+            Set-Slot boot write "$root\build\kernel.img"
+            'Starting our kernel. For Linux: adb shell linux, or hold the screen for 4 seconds, twice.'
+            & $adb reboot
         }
         'kernel-test' {
-            Set-Slot recovery write "$root\build\kernel.img"
+            Set-Slot boot write "$root\build\kernel.img"
             # The first sector of the log's place, with how long to stay. Our kernel clears it.
             $b = New-Object byte[] 512
             [Text.Encoding]::ASCII.GetBytes('FROSLOG!').CopyTo($b, 0)
@@ -127,7 +126,7 @@ if ($Do -in 'check', 'install', 'keep-check', 'keep', 'kernel', 'kernel-check', 
             [IO.File]::WriteAllBytes("$root\build\test-run.bin", $b)
             & $adb push "$root\build\test-run.bin" "$d/test-run.bin" | Out-Null
             & $adb shell "su 0 dd if=$d/test-run.bin of=/dev/block/platform/1021c000.rksdmmc/by-name/radical_update bs=512 seek=2048; sync" | Out-Null
-            & $adb reboot recovery
+            & $adb reboot
             Wait-Linux
             Show-KernelLog
         }

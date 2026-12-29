@@ -1,6 +1,6 @@
 """Builds our own kernel, and tests it on this PC.
 
-  python -I tools-src/mkkernel.py          build/kernel.img, an image for the recovery slot
+  python -I tools-src/mkkernel.py          build/kernel.img, an image for the main slot
   python -I tools-src/mkkernel.py try      send it to our running kernel, which starts it
                                            from memory: nothing is written to the frame
   python -I tools-src/mkkernel.py public   build/kernel.bin, a kernel for the frame to fetch itself.
@@ -15,6 +15,7 @@ Pictures and logs of tests go to a folder for each test in build/kernel/.
 """
 import datetime
 import glob
+import gzip
 import hashlib
 import os
 import struct
@@ -35,6 +36,7 @@ BIN = os.path.join(SDK, "ndk", "26.3.11579264", "toolchains", "llvm", "prebuilt"
 OUT = os.path.join(ROOT, "build", "kernel")
 TRY = os.path.join(OUT, "try.bin")
 LOW = getattr(subprocess, "BELOW_NORMAL_PRIORITY_CLASS", 0)
+MAIN_SLOT = 12 * 1024 * 1024
 PUBLIC = sys.argv[1:2] == ["public"]
 
 
@@ -87,10 +89,11 @@ def image():
         f.write(k + struct.pack("<I", zlib.crc32(k)))
     with open(mkboot.STOCK, "rb") as f:
         stock = f.read()
-    _, ramdisk, second = mkboot.unpack(stock)
+    _, _, second = mkboot.unpack(stock)
     # Our kernel ignores the ramdisk, but U-Boot expects one, and shows the logo from the third part.
+    ramdisk = gzip.compress(mkboot.write_cpio({}), 9, mtime=0)
     img = mkboot.pack(stock, bytes(k), ramdisk, second)
-    if mkboot.unpack(img) != [bytes(k), ramdisk, second] or len(img) > mkboot.SLOT:
+    if mkboot.unpack(img) != [bytes(k), ramdisk, second] or len(img) > MAIN_SLOT:
         sys.exit("The image does not read back correctly.")
     out = os.path.join(ROOT, "build", "kernel.img")
     with open(out, "wb") as f:
@@ -136,7 +139,7 @@ def try_it(what=TRY):
             print("sent in %.1f s, running after %.1f s" % (sent, time.time() - t))
             return
         time.sleep(0.05)
-    sys.exit("Sent in %.1f s, but it did not come back. If the screen is stuck it restarts into Linux within half a minute." % sent)
+    sys.exit("Sent in %.1f s, but it did not come back. If the screen is stuck it restarts by itself within half a minute." % sent)
 
 
 def emulate(elf, where, seconds):
@@ -211,7 +214,7 @@ def saved(where):
 
 
 def test():
-    left, ready = "MODEL: restart into the working OS", "storage: ready"
+    left, ready = "MODEL: restart into Linux", "storage: ready"
     full = ["arithmetic: 0 wrong", "touch check 0000005a", "id 00000013: ok, try ", "screen turned upside down", "screen turned upright", "asked to stop",
             "processor clock raised, supply 1252 mV", ready, "storage: saved copy", left]
     # Runs in one group follow each other on the same storage chip, as after switching off and on.
@@ -221,7 +224,7 @@ def test():
         [("a full session", 0, full), ("the same after a power cycle", 0, full + ["saves from copy"])],
         [("no touch chip", 1, ["touch start failed", "no touch, going back", left])],
         [("touch chip stops", 2, ["touch chip stopped, starting it again", "asked to stop", left])],
-        [("a crash", 3, ["FAULT bad memory access", "data 00000040", left])],
+        [("a crash", 3, ["If it fails, Linux starts", "FAULT bad memory access", "data 00000040", left])],
         [("no storage chip", 5, ["storage: the startup slots are not where", "asked to stop", left])],
         [("other data in our storage area", 6, ["storage: something else is in our area", "asked to stop", left])],
         [("a test run the PC asked for", 8, ["test run: going back after 5 s", "test run over", "speed left alone", "bus: 2 answered", " 0 different", left])],
@@ -232,8 +235,8 @@ def test():
         [("Wi-Fi", 10, ["wifi: connected", "net: address 10.0.0.77, router 10.0.0.1", "MODEL: our router told where it is", "new key for the group", "MODEL: our router got its answer",
                          "sent away, reason 7", "no longer hears us", "wifi: running after", "version 9_9_9 model", "wifi: 3 networks nearby", "-055 ch  1  locked  alone",
                          "-055 ch  6  locked  first", "-055 ch 11  locked  second", "asked to stop", left])],
-        [("keeping a fetched system", 13, ["came from the internet", "this system is kept in place 0", left]),
-         ("starting it after a power cycle", 13, ["came from the storage", "this system is kept in place 0", left]),
+        [("keeping a fetched system", 13, ["If it fails, the system in the slot starts", "came from the internet", "this system is kept in place 0", left]),
+         ("starting it after a power cycle", 13, ["If it fails, the system in the slot starts", "came from the storage", "this system is kept in place 0", left]),
          ("the kept one is damaged", 13, ["came from the internet", "this system is kept in place 1", left]),
          ("the kept one never lasts", 13, ["came from the internet", "this system is kept in place 0", left])],
         [("no Wi-Fi chip", 11, ["wifi: no chip answers", "wifi: given up", "asked to stop", left])],

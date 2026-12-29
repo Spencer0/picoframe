@@ -33,6 +33,10 @@ The emulator proves our logic, not the maker's hardware. `os/kernel/model.c` is 
 the same reading of the maker's code as the drivers, so a misreading would pass in both.
 Its speeds mean nothing for the frame.
 
+For Wi-Fi, the `system` backup names everything the chip is loaded with (`rk915_fw.bin`, `rk915_patch.bin`,
+`rk915_cal.bin`) and holds the maker's driver, `rk915.ko`, with its function names. Not
+taken out yet. The driver is the only description of the chip we have.
+
 ## Quick touch
 
 - **The maker's touch code is slow on purpose.** Run by itself in the emulator, it held back

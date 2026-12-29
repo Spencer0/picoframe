@@ -209,7 +209,7 @@ def test():
                                       "bridge connected", "clock moved by", "the PC asked, going back to our kernel", "MODEL: restart into our kernel",
                                       "done with the kernel it sent"])],
         [("a wrong password", 12, ["wifi: Wrong password", "asked to stop", left])],
-        [("Wi-Fi", 10, ["wifi: connected", "the router answers and offers 10.0.0.77", "new key for the group", "MODEL: our router got its answer",
+        [("Wi-Fi", 10, ["wifi: connected", "net: address 10.0.0.77, router 10.0.0.1", "MODEL: our router told where it is", "new key for the group", "MODEL: our router got its answer",
                          "sent away, reason 7", "no longer hears us", "wifi: running after", "version 9_9_9 model", "wifi: 3 networks nearby", "-055 ch  1  locked  alone",
                          "-055 ch  6  locked  first", "-055 ch 11  locked  second", "asked to stop", left])],
         [("no Wi-Fi chip", 11, ["wifi: no chip answers", "wifi: given up", "asked to stop", left])],

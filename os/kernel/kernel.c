@@ -3,6 +3,7 @@
 // where the maker's Linux may show it as /proc/last_kmsg after a restart. See docs/KERNEL.md.
 #include <stdarg.h>
 #include "hw.h"
+#include "net.h"
 #include "../core/app.h"
 #include "../core/gfx.h"
 #include "../core/plat.h"
@@ -335,6 +336,42 @@ static void leave(const char *why) {
     restart(leave_to);
 }
 
+// For trying the network from the PC: adb shell get NAME [PATH] fetches a page and logs what comes.
+static int fetching = -1, fetch_asked;
+static uint32_t fetch_n;
+static uint64_t fetch_at;
+static char fetch_text[400];
+
+void fetch(const char *what) {
+    int n = 0, h = 0;
+    if (fetching >= 0) plat_close(fetching);
+    while (what[h] > ' ' && h < 120) h++;
+    char name[121];
+    memcpy(name, what, (size_t)h), name[h] = 0;
+    const char *path = what[h] == ' ' ? what + h + 1 : "/", *const parts[5] = {"GET ", path, " HTTP/1.1\r\nHost: ", name, "\r\nConnection: close\r\n\r\n"};
+    for (int i = 0; i < 5; i++) for (const char *s = parts[i]; *s && n < 399; s++) fetch_text[n++] = *s;
+    fetch_text[n] = 0;
+    fetching = plat_open(name, 80), fetch_asked = 0, fetch_n = 0, fetch_at = now_us();
+}
+
+static void fetch_poll(void) {
+    static char b[2048];
+    if (fetching < 0) return;
+    int state = plat_state(fetching), n;
+    if (state == CALL_OPEN && !fetch_asked) {
+        klog("get: connected after %u ms", (uint32_t)(now_us() - fetch_at) / 1000);
+        fetch_asked = plat_write(fetching, fetch_text, (int)strlen(fetch_text));
+    }
+    while ((n = plat_read(fetching, b, sizeof b - 1))) {
+        if (!fetch_n) b[n < 200 ? n : 200] = 0, klog("get: %s", b);
+        fetch_n += (uint32_t)n;
+    }
+    if (state != CALL_ENDED && state != CALL_FAILED) return;
+    klog("get: %s, %u bytes in %u ms", state == CALL_ENDED ? "done" : "failed", fetch_n, (uint32_t)(now_us() - fetch_at) / 1000);
+    plat_close(fetching);
+    fetching = -1;
+}
+
 static void poll(void) {
     static uint64_t failed_at;
     int up, key = button();
@@ -342,6 +379,8 @@ static void poll(void) {
     store_poll();
     usb_poll();
     wifi_poll();
+    net_poll();
+    fetch_poll();
     keep_time();
     if (tap_up && now_us() >= tap_up) tap_up = 0, on_touch(UP, tap_x, tap_y, now_us());
     if (leave_at && now_us() >= leave_at) leave("the PC asked");

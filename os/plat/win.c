@@ -97,6 +97,11 @@ const char *plat_wifi(int look) { (void)look; return 0; }
 int plat_nets(Net *out, int max) { (void)out, (void)max; return 0; }
 const char *plat_network(int *joined) { return *joined = 0, ""; }
 void plat_join(const char *name, const char *password) { (void)name, (void)password; }
+int plat_open(const char *name, int port) { (void)name, (void)port; return -1; }
+int plat_state(int call) { (void)call; return CALL_FAILED; }
+int plat_write(int call, const void *p, int n) { (void)call, (void)p, (void)n; return 0; }
+int plat_read(int call, void *p, int n) { (void)call, (void)p, (void)n; return 0; }
+void plat_close(int call) { (void)call; }
 int plat_link(void) { return linked; }
 
 int plat_send(const char *line) {

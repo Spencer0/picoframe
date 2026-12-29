@@ -5,6 +5,7 @@
 // in which each side proves it knows the password without saying it, and the network hands over
 // the keys. The password itself is not kept, only the key made from it and the network's name.
 #include "wifi.h"
+#include "net.h"
 #include "../core/crypto.h"
 
 enum { NONE, HASH, FIND, TUNE, LOGIN, ASSOCIATE, KEYS, SETTLE, ON, PAUSE, REFUSED };
@@ -37,7 +38,8 @@ void stir(const void *p, uint32_t n) {
     sha1(b, 28 + n, pool);
 }
 
-static void random(uint8_t *out, uint32_t n) {
+void random_bytes(void *to, uint32_t n) {
+    uint8_t *out = to;
     static uint32_t count;
     while (n) {
         uint8_t d[20];
@@ -53,7 +55,7 @@ static void random(uint8_t *out, uint32_t n) {
 
 // ---- frames --------------------------------------------------------------
 
-static uint8_t frame[512];
+static uint8_t frame[24 + 8 + 576];
 
 static uint8_t *begin(int kind, const uint8_t *to) {
     memset(frame, 0, sizeof frame);
@@ -106,6 +108,7 @@ static void leave(void) {
         radio_left();
     }
     have_keys = 0;
+    net_down();
 }
 
 static void fail(const char *what) {
@@ -136,7 +139,7 @@ static void start(void) { state = FIND, fails = tries = looked = 0, next_at = 0;
 static void need_address(void) {
     static const uint8_t none[6];
     if (!equal(mac, none, 6)) return;
-    random(mac, 6);
+    random_bytes(mac, 6);
     mac[0] = (uint8_t)((mac[0] & 0xfc) | 2); // made up by us, not a maker's number
 }
 
@@ -293,40 +296,15 @@ static void on_keys(const uint8_t *f, uint32_t n, int locked) {
     }
 }
 
-// ---- is anyone there -----------------------------------------------------
-// Asks the router for an address the way every device does, without taking it: proof that traffic
-// passes both ways. The start of a real network connection.
+// ---- for net.c -----------------------------------------------------------
 
-static uint32_t asked;
-
-static void ask_address(void) {
-    static const uint8_t all[6] = {255, 255, 255, 255, 255, 255};
-    enum { UDP = 8 + 240 + 4 };
-    uint8_t *p = begin(8, all);
-    memcpy(p, link, 6), p[6] = 8, p[7] = 0;
-    uint8_t *ip = p + 8, *u = ip + 20, *b = u + 8;
-    ip[0] = 0x45, ip[3] = (uint8_t)(20 + UDP), ip[2] = (20 + UDP) >> 8, ip[8] = 64, ip[9] = 17;
-    memset(ip + 16, 255, 4);
-    uint32_t sum = 0;
-    for (int i = 0; i < 20; i += 2) sum += (uint32_t)ip[i] << 8 | ip[i + 1];
-    sum = (sum & 0xffff) + (sum >> 16), sum = ~(sum + (sum >> 16));
-    ip[10] = (uint8_t)(sum >> 8), ip[11] = (uint8_t)sum;
-    u[1] = 68, u[3] = 67, u[4] = UDP >> 8, u[5] = (uint8_t)UDP;
-    if (!asked) random((uint8_t *)&asked, 4), asked |= 1;
-    b[0] = 1, b[1] = 1, b[2] = 6, b[10] = 0x80; // answer to everyone: we have no address yet
-    memcpy(b + 4, &asked, 4), memcpy(b + 28, mac, 6);
-    b[236] = 99, b[237] = 130, b[238] = 83, b[239] = 99;
-    b[240] = 53, b[241] = 1, b[242] = 1, b[243] = 255;
-    radio_send(frame, 24 + 8 + 20 + UDP, !us.open);
-}
-
-static void on_packet(const uint8_t *ip, uint32_t n) {
-    if (n < 20 + 8 + 240 || ip[0] >> 4 != 4 || ip[9] != 17) return;
-    uint32_t h = (ip[0] & 15) * 4u;
-    const uint8_t *u = ip + h, *b = u + 8;
-    if (h < 20 || h + 8 + 240 > n || u[2] || u[3] != 68 || b[0] != 2 || !asked || !equal(b + 4, &asked, 4)) return;
-    klog("wifi: the router answers and offers %d.%d.%d.%d", b[16], b[17], b[18], b[19]);
-    asked = 0;
+int net_out(const uint8_t *to, int type, const uint8_t *q, uint32_t n) {
+    if (state != ON || !radio_room() || 24 + 8 + n > sizeof frame) return 0;
+    uint8_t *p = begin(8, to);
+    memcpy(p, link, 6), p[6] = (uint8_t)(type >> 8), p[7] = (uint8_t)type;
+    memcpy(p + 8, q, n);
+    radio_send(frame, 24 + 8 + n, !us.open);
+    return 1;
 }
 
 // ---- in and out ----------------------------------------------------------
@@ -352,7 +330,7 @@ void join_heard(const uint8_t *f, uint32_t n) {
         radio_joined((b[4] | b[5] << 8) & 0x3fff);
         m1s = 0;
         memset(replay, 0, 8);
-        random(snonce, 32);
+        random_bytes(snonce, 32);
         go(us.open ? SETTLE : KEYS, us.open ? 3000 : 8000);
     } else if ((f[0] == 0xc0 || f[0] == 0xa0) && n >= 26 && state > TUNE) {
         klog("wifi: sent away, reason %d", b[0] | b[1] << 8);
@@ -371,7 +349,7 @@ void join_heard(const uint8_t *f, uint32_t n) {
         if (p[6] == 0x88 && p[7] == 0x8e && mine) return on_keys(p + 8, n - 8, locked);
         if (state != ON || (!locked && !us.open)) return; // nothing else counts unlocked
         readable++;
-        if (p[6] == 8 && p[7] == 0) on_packet(p + 8, n - 8);
+        net_in(f + 16, p[6] << 8 | p[7], p + 8, n - 8);
     }
 }
 
@@ -387,7 +365,7 @@ void join_poll(void) {
     if (r != RADIO_OFF) need_address();
     if (state == NONE || state == REFUSED) return;
     if (r == RADIO_BROKEN || r == RADIO_OFF) {
-        if (state > FIND) state = FIND, have_keys = 0;
+        if (state > FIND) state = FIND, have_keys = 0, net_down();
         return;
     }
     const Station *s;
@@ -423,16 +401,15 @@ void join_poll(void) {
             if (t > limit) fail("the keys did not go in");
             return;
         }
-        state = ON, fails = tries = 0, silent = readable = unreadable = asked = 0;
+        state = ON, fails = tries = 0, silent = readable = unreadable = 0;
         joined_at = t, alive_at = t + 1000000;
         klog("wifi: connected");
         if (!proven) proven = 1, plat_save("network", &us, sizeof us);
-        ask_address();
+        net_up(mac);
         return;
     case ON:
         if (t < alive_at) return;
-        if (asked && t - joined_at < 12000000) ask_address(), alive_at = t + 3000000;
-        else begin(0x48, at.id), radio_send(frame, 24, 0), alive_at = t + 8000000; // an empty frame: does it still confirm it? The chip keeps its beacons from us
+        begin(0x48, at.id), radio_send(frame, 24, 0), alive_at = t + 8000000; // an empty frame: does it still confirm it? The chip keeps its beacons from us
         return;
     case PAUSE:
         if (t >= next_at) state = FIND;
@@ -462,5 +439,6 @@ void join_report(char *p) {
         p = add_number(add(p, " s, packets read "), readable);
         p = add_number(add(p, ", not readable "), unreadable);
     }
-    add(p, "\n");
+    p = add(p, "\n");
+    if (state == ON) net_report(p);
 }

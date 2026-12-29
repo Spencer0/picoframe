@@ -77,4 +77,5 @@ void link_line(char *line);  // these three in kernel.c: a line from the bridge,
 void tap(int x, int y);      // a press, as the viewer sees the screen,
 void leave_soon(int where);  // and leaving once the answer is out:
 enum { TO_LINUX, TO_OURS, TO_LOADED };
+void fetch(const char *what); // in kernel.c: a page, to try the network
 uint32_t crc32(const void *p, uint32_t n); // in store.c

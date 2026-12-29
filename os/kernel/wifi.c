@@ -298,7 +298,7 @@ static uint32_t todo_n, todo_i; // both only count up
 static int waiting, held, doing;
 static Frame out_frames[FRAMES];
 static Key out_keys[4];
-static uint32_t frame_n, key_n;
+static uint32_t frame_n, frame_gone, key_n;
 static uint32_t chunk[1024];
 
 static void queue(int what, uint32_t value) {
@@ -311,7 +311,7 @@ static void broken(const char *why) {
     klog("wifi: %s", why);
     tuned = 0;
     join_lost("the chip stopped");
-    todo_i = todo_n;
+    todo_i = todo_n, frame_gone = frame_n;
     if (state >= POWER_ON) wr(GPIO1, rd(GPIO1) & ~(uint32_t)POWER);
     if (++tries < 3) state = POWER_ON, at = 0, next_at = now_us() + 500000;
     else state = BROKEN, klog("wifi: given up");
@@ -431,7 +431,7 @@ static void run_step(void) {
     case D_SCAN: send_scan(); break;
     case D_QUEUE: send_queue(v); break;
     case D_KEY: send_key(&out_keys[v]); break;
-    case D_FRAME: send_frame(&out_frames[v]); break;
+    case D_FRAME: send_frame(&out_frames[v]), frame_gone++; break;
     default: send_config(doing - D_CONFIG, v);
     }
 }
@@ -675,6 +675,8 @@ void radio_left(void) {
     queue(D_CONFIG + S_BEACONS, 0);
     tuned = 0;
 }
+
+int radio_room(void) { return frame_n - frame_gone < FRAMES - 2 && todo_n - todo_i < TODO / 2; } // some stay free for joining
 
 void radio_send(const uint8_t *frame, uint32_t len, int locked) {
     Frame *f = &out_frames[frame_n % FRAMES];

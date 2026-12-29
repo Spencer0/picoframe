@@ -52,6 +52,8 @@ void plat_stats(Stats *s) {
 
 #define CHECK(x) (checks++, (x) ? 0 : (fails++, printf("FAILED line %d: %s\n", __LINE__, #x)))
 
+#include "net_test.h"
+
 #define TAP(x, y) (app_touch(DOWN, x, y, now), app_touch(UP, x, y, now))
 
 static void shot(const char *dir, const char *name) {
@@ -114,6 +116,7 @@ int main(int argc, char **argv) {
     CHECK(!memcmp(made, "\x1f\xa6\x8b\x0a\x81\x12\xb4\x47\xae\xf3\x4b\xd8\xfb\x5a\x7b\x82\x9d\x3e\x86\x23\x71\xd2\xcf\xe5", 24));
     CHECK(aes_unwrap(aes_key, made, 24, made) && !memcmp(made, data, 16));
 
+    test_net();
     uint64_t now = 1000000;
     app_start(HOME, now);
     CHECK(app_draw(now) == 1);

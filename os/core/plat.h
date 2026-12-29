@@ -27,6 +27,15 @@ const char *plat_wifi(int look);    // what Wi-Fi is doing; 1 looks around unles
 int plat_nets(Net *out, int max);   // the networks nearby, strongest first, each name once
 const char *plat_network(int *joined); // the network we use or try to, or ""
 void plat_join(const char *name, const char *password); // password 0: an open network. No name: forget the one we have
+
+// A connection over the internet. All of these return at once; ask again later.
+enum { CALL_WAIT, CALL_OPEN, CALL_ENDED, CALL_FAILED }; // ended: they have said all, there may still be some to read
+int plat_open(const char *name, int port); // its number, or -1
+int plat_state(int call);
+int plat_write(int call, const void *p, int n); // how much of it was taken
+int plat_read(int call, void *p, int n);
+void plat_close(int call);                      // always, also after it failed
+
 void plat_log(const char *s);
 int plat_load(const char *name, void *buf, int len); // 1 if exactly len bytes were read
 void plat_save(const char *name, const void *buf, int len);

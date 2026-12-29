@@ -20,6 +20,7 @@ void radio_joined(int number);    // the number the network gave us
 void radio_left(void);
 void radio_key(int group, int index, const uint8_t *key, int len); // 16 bytes for AES, 32 for the older TKIP
 void radio_send(const uint8_t *frame, uint32_t len, int locked);   // a whole frame with its 24-byte header
+int radio_room(void);             // 1 if a frame can wait its turn
 extern uint8_t mac[6];
 
 // join.c
@@ -29,5 +30,5 @@ void join_sent(int ok);           // whether the network confirmed our frame
 void join_lost(const char *why);
 const char *join_state(void);     // 0 if there is nothing to say
 int join_busy(void);              // 1 while looking around would get in the way
-void join_report(char *out);      // for the PC, up to 200 characters
+void join_report(char *out);      // for the PC, up to 400 characters
 void stir(const void *p, uint32_t n); // anything hard to guess, for random numbers

@@ -583,15 +583,25 @@ static void ap_hears(const uint8_t *f, uint32_t n, int locked) {
     n -= (uint32_t)(p - f);
     NEED(p[0] == 0xaa && p[2] == 3);
     if (p[6] == 8) {
-        NEED(locked && equal(set_group, ap_gtk, 16) && ap_bits >> 14 & 1 && p[8 + 20 + 3] == 67 && n == 8 + 28 + 244);
-        uint8_t offer[300];
-        memcpy(offer, p, 280);
+        NEED(locked && equal(set_group, ap_gtk, 16) && ap_bits >> 14 & 1);
         uint8_t *q = ap_begin(8, 0x42) + 8;
+        memcpy(q, p, n);
+        if (p[7] == 6) { // who is the router?
+            const uint8_t *a = p + 8;
+            NEED(n == 36 && a[7] == 1 && equal(a + 24, "\012\0\0\1", 4) && equal(a + 14, "\012\0\0\115", 4));
+            q += 8;
+            q[7] = 2, memcpy(q + 18, a + 8, 10), memcpy(q + 8, AP, 6), memcpy(q + 14, a + 24, 4);
+            klog("MODEL: our router told where it is");
+            return air(af, 32 + n + 8);
+        }
+        static const uint8_t options[] = {1, 4, 255, 255, 255, 0, 3, 4, 10, 0, 0, 1, 6, 4, 10, 0, 0, 1, 51, 4, 0, 1, 0, 0, 54, 4, 10, 0, 0, 1, 255};
+        uint8_t *u = q + 8 + 20, *b = u + 8;
+        NEED(u[3] == 67 && n == 8 + 28 + 300 && (b[242] == 1 || b[242] == 3));
         memset(af + 4, 255, 6);
-        offer[8 + 21] = 67, offer[8 + 23] = 68, offer[8 + 28] = 2;
-        offer[8 + 28 + 16] = 10, offer[8 + 28 + 19] = 77;
-        memcpy(q, offer, 280);
-        return air(af, 24 + 8 + 280 + 8);
+        u[1] = 67, u[3] = 68, u[6] = u[7] = 0, b[0] = 2;
+        b[16] = 10, b[19] = 77, b[242] = b[242] == 1 ? 2 : 5;
+        memcpy(b + 243, options, sizeof options);
+        return air(af, 32 + n + 8);
     }
     uint8_t e[200], mic[16], was[16];
     NEED(p[7] == 0x8e && n - 8 <= sizeof e);

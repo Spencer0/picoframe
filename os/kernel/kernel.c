@@ -326,6 +326,9 @@ static void show_log(const char *foot) {
 #define STAY ((volatile uint32_t *)(LOG_AT + LOG_SIZE)) // tells the next kernel which app was open,
 enum { STARTED_AS = 0x4b494e00 };                         // and from the third on how it was started
 static int load_kind;
+#ifndef FROM_PC // to try storing on the frame: KERNEL_FLAGS=-DFROM_PC=RUN_NEW, then send another
+#define FROM_PC RUN_TRIAL
+#endif
 static uint32_t load_crc;
 static uint64_t leave_at, tap_up;
 static int leave_to, tap_x, tap_y;
@@ -388,7 +391,7 @@ const char *plat_run(const void *system, int n) {
         if (k == h[i + 1]) memcpy(to, _start + mine[i], h[i + 1]);
     }
     h[TIME] = seconds() + 1;
-    load_kind = system == h ? RUN_TRIAL : RUN_NEW; // the PC puts it there itself
+    load_kind = system == h ? FROM_PC : RUN_NEW; // the PC puts it there itself
     load_crc = crc32(h, h[SIZE]);
     klog("a new system, %u bytes", n);
     leave_soon(TO_LOADED);

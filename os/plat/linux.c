@@ -157,6 +157,8 @@ void plat_leave(void) {}
 int plat_smooth(int on) { (void)on; return 0; }
 const char *plat_wifi(int look) { (void)look; return 0; }
 int plat_nets(Net *out, int max) { (void)out, (void)max; return 0; }
+const char *plat_network(int *joined) { return *joined = 0, ""; }
+void plat_join(const char *name, const char *password) { (void)name, (void)password; }
 int plat_link(void) { return linked; }
 
 int plat_send(const char *line) {

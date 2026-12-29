@@ -184,6 +184,7 @@ int plat_smooth(int on) {
 
 void store_ready(void) {
     if (plat_load("smooth", &smooth, sizeof smooth)) smooth = smooth == 1;
+    store_loaded();
     uint32_t t;
     if (plat_load("time", &t, sizeof t) && t > seconds()) started_at += t - seconds(), app_redraw();
     time_kept = seconds();
@@ -258,7 +259,8 @@ void on_touch(int type, int x, int y, uint64_t t) {
     if (type == DOWN) {
         press_at = hold_since = t;
         held_x = x, held_y = y;
-        klog("down %d,%d", x, y);
+        if (app_secret()) klog("down"); // where would give a password away
+        else klog("down %d,%d", x, y);
     }
     if (type == MOVE && (x - held_x) * (x - held_x) + (y - held_y) * (y - held_y) > 40 * 40) hold_since = 0;
     if (type == UP) hold_since = 0;
@@ -422,6 +424,7 @@ static __attribute__((noreturn)) void run(void) {
     int stressed = 0;
 #if TEST >= 10
     wifi_report(0);
+    if (TEST != 11) plat_join("first", TEST == 10 ? "a test password" : "another password");
 #endif
     for (int first = 1;;) {
         TEST_CRASH

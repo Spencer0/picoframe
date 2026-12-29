@@ -35,9 +35,10 @@ Run these from the repository root:
       app.h      App {open, touch, draw}; draw returns 1 if it changed the picture
       gfx.h      all drawing: gradient, round, line, fill, text, clip. Colours are 0xRRGGBB, then opacity 0-255
       plat.h     what apps may ask of the machine: clock, saves, stats, a line to the PC
+      keyboard.c the on-screen keyboard. redraw() in app.c: draw only a part of the picture again
       home.c     the cards. clock.c g2048.c weather.c monitor.c code.c settings.c: the apps
     os/kernel/   our kernel: start.S, kernel.c (main loop), frame.c (screen, touch, sensor), store.c (saves),
-                 usb.c (adb), wifi.c (the Wi-Fi chip: lists networks, cannot join one yet), model.c (the chips, played in software for the emulator)
+                 usb.c (adb), wifi.c (the Wi-Fi chip), join.c (joining a network), model.c (the chips, played in software for the emulator)
     os/plat/     the same apps on Linux (linux.c), Windows (win.c) and in a test (host.c)
     bridge/      the PC side, which started you: weather, time, this chat. Changes need Spencer to restart it
     docs/KERNEL.md   the hardware facts. Read it before touching os/kernel/. docs/CHECKLIST.md: what is next

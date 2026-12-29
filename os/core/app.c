@@ -46,6 +46,26 @@ void app_line(const char *s) {
 }
 
 void app_redraw(void) { force = 1; }
+int app_secret(void) { return cur == SETTINGS && settings_secret(); }
+
+static struct { int x, y, w, h; } parts[6];
+static int nparts, whole;
+
+void redraw_all(void) { whole = 1; }
+
+void redraw(int x, int y, int w, int h) {
+    if (nparts == 6) whole = 1;
+    else parts[nparts].x = x, parts[nparts].y = y, parts[nparts].w = w, parts[nparts++].h = h;
+}
+
+int redraw_next(int all) {
+    if (all || whole) return whole = nparts = 0, 1;
+    if (!nparts) return 0;
+    gfx_clip(parts[0].x, parts[0].y, parts[0].x + parts[0].w, parts[0].y + parts[0].h);
+    nparts--;
+    for (int i = 0; i < nparts; i++) parts[i] = parts[i + 1];
+    return 1;
+}
 
 // Turns the picture after half a second clearly the other way up. Lying flat, or
 // standing on a short side, keeps it as it was.

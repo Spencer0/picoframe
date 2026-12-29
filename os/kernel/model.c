@@ -469,8 +469,9 @@ static uint32_t usb_rd(uint32_t a) {
     return usb[a / 4];
 }
 
-// ---- the Wi-Fi chip and its controller: with TEST 10 it works, with 11 nothing answers
+// ---- the Wi-Fi chip and its controller: with TEST 10 and 12 it works, with 11 nothing answers
 
+#include "../core/crypto.h"
 extern const uint8_t wifi_fw[];
 enum { SDC = 0x10218000, PIN_ON = 1 << 8, PIN_CALLS = 1 << 17 };
 static uint32_t sdc[0x90 / 4], sd_event, gpio1[2];
@@ -489,16 +490,176 @@ static void post_add(uint32_t id, const void *p, uint32_t n) {
     if (post_in - post_out == 1) calling = rang = 1;
 }
 
+// ---- a router with a password: TEST 10 knows it, 12 does not. It checks all we send, sends us
+// away once, changes the group's key once, and answers when asked for an address.
+
+static const uint8_t AP[6] = {0, 0, 0, 0, 0, 2}, ap_rsn[] = {48, 20, 1, 0, 0, 0x0f, 0xac, 4, 1, 0, 0, 0x0f, 0xac, 4, 1, 0, 0, 0x0f, 0xac, 2, 0, 0};
+static uint8_t ap_pmk[32], ap_ptk[48], ap_gtk[16], us_at[6], set_pair[16], set_group[16];
+static uint32_t ap_bits, ap_channel, ap_count, ap_visits, ap_pn, ap_m1, frame_due;
+
+static void air(const uint8_t *f, uint32_t n) { // the chip hands us a frame
+    static uint8_t b[700];
+    memset(b, 0, 68);
+    b[33] = (uint8_t)-40, b[49] = 6;
+    memcpy(b + 28, f, 0);
+    uint8_t *q = post[post_in % 8];
+    uint32_t h[7] = {0, 0, 0xffff, n, 0, 68, 0};
+    memset(q, 0, 800);
+    memcpy(q, b, 68), memcpy(q, h, 28), memcpy(q + 68, f, n);
+    post_len[post_in++ % 8] = 68 + n;
+    if (post_in - post_out == 1) calling = rang = 1;
+}
+
+static uint8_t af[600];
+static uint8_t *ap_begin(int kind, int flags) {
+    memset(af, 0, sizeof af);
+    af[0] = (uint8_t)kind, af[1] = (uint8_t)flags;
+    memcpy(af + 4, us_at, 6), memcpy(af + 10, AP, 6), memcpy(af + 16, AP, 6);
+    return af + 24;
+}
+
+static void ap_sign(uint8_t *e, uint32_t n, uint8_t *mic) {
+    Hmac h;
+    uint8_t d[20];
+    memset(e + 81, 0, 16);
+    hmac_key(&h, ap_ptk, 16);
+    hmac_sha1(&h, e, n, d);
+    memcpy(mic, d, 16);
+}
+
+static void ap_keys(uint32_t info, int with_group) { // one message about keys
+    static const uint8_t snap[8] = {0xaa, 0xaa, 3, 0, 0, 0, 0x88, 0x8e};
+    int locked = !(info & 8);
+    uint8_t *p = ap_begin(8, locked ? 0x42 : 2), list[64] = {0}, mic[16];
+    if (locked) p += 8;
+    memcpy(p, snap, 8);
+    uint8_t *e = p + 8;
+    uint32_t n = 0;
+    e[0] = 2, e[1] = 3, e[4] = 2, e[5] = (uint8_t)(info >> 8), e[6] = (uint8_t)info, e[8] = 16, e[16] = (uint8_t)++ap_count;
+    if (info & 8) for (int i = 0; i < 32; i++) e[17 + i] = (uint8_t)(i * 7 + ap_visits);
+    if (with_group) {
+        if (info & 8) memcpy(list, ap_rsn, 22), n = 22;
+        list[n] = 0xdd, list[n + 1] = 22, list[n + 3] = 0x0f, list[n + 4] = 0xac, list[n + 5] = 1, list[n + 6] = locked ? 2 : 1;
+        for (int i = 0; i < 16; i++) list[n + 8 + i] = ap_gtk[i] = (uint8_t)(0x90 + i * 3 + ap_count);
+        n += 24;
+        if (n & 7) list[n] = 0xdd, n = (n + 7) & ~7u;
+        aes_wrap(ap_ptk + 16, list, n, e + 99);
+        n += 8;
+        e[98] = (uint8_t)n;
+    }
+    e[3] = (uint8_t)(95 + n);
+    if (info & 0x100) ap_sign(e, 99 + n, mic), memcpy(e + 81, mic, 16);
+    air(af, (uint32_t)(e - af) + 99 + n + (locked ? 8 : 0));
+}
+
+static void ap_hears(const uint8_t *f, uint32_t n, int locked) {
+    NEED(ap_channel == 6 && ap_bits >> 9 & 1 && equal(f + 4, AP, 6) && f[22] | f[23]);
+    int kind = f[0];
+    if (kind == 0xb0) {
+        memcpy(us_at, f + 10, 6);
+        NEED(!locked && (us_at[0] & 3) == 2 && n == 30 && f[26] == 1);
+        ap_begin(0xb0, 0)[2] = 2;
+        ap_bits &= 1 << 9;
+        memset(set_pair, 0, 16), memset(set_group, 0, 16);
+        return air(af, 30);
+    }
+    NEED(equal(f + 10, us_at, 6));
+    if (kind == 0) {
+        NEED(f[24] == 0x11 && f[28] == 0 && f[29] == 5 && equal(f + 30, "first", 5) && equal(f + n - 22, ap_rsn, 22));
+        ap_begin(0x10, 0)[4] = 1, af[29] = 0xc0;
+        air(af, 30);
+        ap_visits++, ap_m1 = 1;
+        return ap_keys(0x8a, 0);
+    }
+    if (kind == 0xc0) return klog("MODEL: it says goodbye");
+    if (kind == 0x48) return;
+    NEED(kind == 8 && (f[1] & 0xbf) == 1 && !!(f[1] & 0x40) == locked);
+    const uint8_t *p = f + 24;
+    if (locked) {
+        uint32_t pn = p[0] | p[1] << 8 | p[4] << 16;
+        NEED(equal(set_pair, ap_ptk + 32, 16) && p[3] == 0x20 && pn == ++ap_pn);
+        p += 8;
+    }
+    n -= (uint32_t)(p - f);
+    NEED(p[0] == 0xaa && p[2] == 3);
+    if (p[6] == 8) {
+        NEED(locked && equal(set_group, ap_gtk, 16) && ap_bits >> 14 & 1 && p[8 + 20 + 3] == 67 && n == 8 + 28 + 244);
+        uint8_t offer[300];
+        memcpy(offer, p, 280);
+        uint8_t *q = ap_begin(8, 0x42) + 8;
+        memset(af + 4, 255, 6);
+        offer[8 + 21] = 67, offer[8 + 23] = 68, offer[8 + 28] = 2;
+        offer[8 + 28 + 16] = 10, offer[8 + 28 + 19] = 77;
+        memcpy(q, offer, 280);
+        return air(af, 24 + 8 + 280 + 8);
+    }
+    uint8_t e[200], mic[16], was[16];
+    NEED(p[7] == 0x8e && n - 8 <= sizeof e);
+    memcpy(e, p + 8, n - 8);
+    n -= 8;
+    uint32_t info = (uint32_t)e[5] << 8 | e[6];
+    NEED(e[16] == ap_count && n == 4u + e[3]);
+    if (info == 0x10a) {
+        uint8_t d[76];
+        memcpy(d, AP, 6), memcpy(d + 6, us_at, 6); // ours starts with 02 or more, so AP comes first
+        uint8_t nonce[32];
+        for (int i = 0; i < 32; i++) nonce[i] = (uint8_t)(i * 7 + ap_visits);
+        int first = nonce[0] < e[17] || (nonce[0] == e[17] && nonce[1] < e[18]);
+        memcpy(d + 12, first ? nonce : e + 17, 32), memcpy(d + 44, first ? e + 17 : nonce, 32);
+        prf(ap_pmk, 32, "Pairwise key expansion", d, 76, ap_ptk, 48);
+    }
+    memcpy(was, e + 81, 16);
+    ap_sign(e, n, mic);
+    if (!equal(was, mic, 16)) {
+        NEED(TEST == 12 && info == 0x10a);
+        if (++ap_m1 <= 3) return ap_keys(0x8a, 0);
+        ap_begin(0xc0, 0)[0] = 15;
+        return air(af, 26);
+    }
+    if (info == 0x10a) NEED(equal(e + 99, ap_rsn, 22)), ap_keys(0x13ca, 1);
+    else if (info == 0x30a) NEED(!locked && !(set_pair[0] | set_pair[1])), ap_pn = 0;
+    else {
+        NEED(info == 0x302 && locked);
+        klog("MODEL: our router got its answer about the new key");
+        if (ap_visits == 1) {
+            ap_begin(0xc0, 0)[0] = 7;
+            air(af, 26);
+        }
+    }
+}
+
+static void ap_config(const uint8_t *b, uint32_t id) {
+    if (id == 24) {
+        uint32_t bits = *(const uint32_t *)b;
+        NEED(bits && !(bits & (bits - 1)) && equal(b + 45, us_at, us_at[0] ? 6 : 0));
+        if (bits == 1 << 9) NEED(equal(b + 51, AP, 6));
+        if (bits == 1 << 14 && b[58]) ap_bits &= ~bits;
+        else ap_bits |= bits;
+        if (bits == 1 << 5) NEED(b[16] == 1 && !b[17]);
+    } else if (id == 23) ap_channel = b[4];
+    else if (id == 4) {
+        uint8_t *k = b[8] ? set_group : set_pair;
+        NEED(b[12] == 3 && b[20] == 16 && equal(b + 28, AP, 6));
+        if (b[4]) return (void)memset(k, 0, 16);
+        NEED(equal(b + 34, b[8] ? ap_gtk : ap_ptk + 32, 16));
+        memcpy(k, b + 34, 16);
+        if (b[8] && b[16] == 1 && ap_visits == 1) frame_due = 1; // a new key for the group follows once we are on
+    }
+}
+
 static uint32_t beacon(uint8_t *b, const char *name, int last, int channel) { // as the chip hands over what it hears
-    uint32_t n = strlen(name), h[7] = {0, 0, 0, 38 + n + 3, 0, 68, 0};
-    memset(b, 0, 68 + 38 + n + 3);
+    uint32_t n = strlen(name), h[7] = {0, 0, 0, 38 + n + 9 + 22, 0, 68, 0};
+    memset(b, 0, 68 + 38 + n + 9 + 22);
     memcpy(b, h, 28);
     b[33] = (uint8_t)-55;
     uint8_t *f = b + 68;
     f[0] = 0x80, f[21] = (uint8_t)last, f[34] = 0x10, f[37] = (uint8_t)n;
     memcpy(f + 38, name, n);
     f[38 + n] = 3, f[39 + n] = 1, f[40 + n] = (uint8_t)channel;
-    return 68 + 38 + n + 3;
+    static const uint8_t rates[6] = {1, 4, 0x82, 0x84, 0x8b, 0x96};
+    memcpy(f + 41 + n, rates, 6), memcpy(f + 47 + n, ap_rsn, 22);
+    f[32] = 100;
+    return 68 + 38 + n + 9 + 22;
 }
 
 static void heard_all(void) { // a whole transfer has arrived
@@ -516,7 +677,16 @@ static void heard_all(void) { // a whole transfer has arrived
         if ((have += xfer_n) == 16716) chip_state = 5;
     } else {
         uint32_t id = *(uint32_t *)(heard_w + 16), n = *(uint32_t *)(heard_w + 20);
-        static uint32_t have;
+        static uint32_t have, frame_n, frame_locked;
+        if (frame_n) { // the frame that belongs to the message before
+            memcpy(heard_w + 1000 + xfer_at, heard_w, xfer_n);
+            if (xfer_at + xfer_n < frame_n) return;
+            uint32_t n = frame_n;
+            uint8_t done[52] = {0};
+            frame_n = 0;
+            post_add(1, done, 52);
+            return ap_hears(heard_w + 1000, n, (int)frame_locked);
+        }
         memcpy(heard_w + 1000 + xfer_at, heard_w, xfer_n);
         if (xfer_at == 0) have = 0;
         else id = *(uint32_t *)(heard_w + 1016), n = *(uint32_t *)(heard_w + 1020);
@@ -527,11 +697,19 @@ static void heard_all(void) { // a whole transfer has arrived
             post_add(8, "9_9_9\0model", 30);
             return;
         }
+        const uint8_t *m = heard_w + 1028;
+        if (id == 7) {
+            NEED(n == 517 && m[1] == 3 && m[6] == 1 && m[83] == 1 && m[96] == 2 && m[112] == (m[111] ? 32 : 24));
+            frame_n = m[10] | (uint32_t)m[11] << 8, frame_locked = m[111];
+            return;
+        }
+        ap_config(m, id);
         post_add(17, "", 0);
+        if (id == 23) post_add(18, "", 0);
         if (id != 1) return;
         NEED(n == 28 + 16 + 150 + 36 + 8 + 16);
         uint8_t *b = post[post_in % 8]; // one frame that says how long the next message is, then two in one
-        uint32_t next = 64 + 120 + 120;
+        uint32_t next = 64 + 160 + 160;
         uint32_t one = beacon(b, "alone", 1, 1);
         *(uint32_t *)(b + 20) |= next << 16;
         post_len[post_in++ % 8] = one;
@@ -539,14 +717,14 @@ static void heard_all(void) { // a whole transfer has arrived
         memset(b, 0, 800);
         uint32_t h[8] = {0x3412ccff, 0, 0, 0, 30, 64, 0, 2};
         memcpy(b, h, 32);
-        *(uint16_t *)(b + 32) = *(uint16_t *)(b + 34) = 120;
-        beacon(b + 64, "first", 2, 6), beacon(b + 184, "second", 3, 11);
+        *(uint16_t *)(b + 32) = *(uint16_t *)(b + 34) = 160;
+        beacon(b + 64, "first", 2, 6), beacon(b + 224, "second", 3, 11);
         post_len[post_in++ % 8] = next;
         post_add(5, "", 0);
     }
 }
 
-static int chip_there(void) { return powered && now_us() - powered > 200000 && TEST == 10; }
+static int chip_there(void) { return powered && now_us() - powered > 200000 && (TEST == 10 || TEST == 12); }
 
 static uint32_t bus_talk(uint32_t arg) { // one byte
     int fn = arg >> 28 & 7, out = arg >> 31;
@@ -599,6 +777,17 @@ static void sdc_wr(uint32_t a, uint32_t v) {
             *said = 0x1000;
         }
     }
+}
+
+static void ap_clock(void) {
+    static uint64_t next, change;
+    if (now_us() < next || post_in - post_out > 2 || !(ap_bits >> 14 & 1)) return;
+    next = now_us() + 100000;
+    static uint8_t b[300];
+    uint32_t n = beacon(b, "first", 2, 6);
+    air(b + 68, n - 68);
+    if (frame_due == 1 && ap_visits == 1 && set_group[0]) frame_due = 2, change = now_us() + 1000000;
+    if (frame_due == 2 && now_us() > change) frame_due = 3, ap_keys(0x1382, 1);
 }
 
 static uint32_t sdc_rd(uint32_t a) {
@@ -698,6 +887,7 @@ uint32_t rd(uint32_t a) {
     if (a == GPIO2 + 0x50) {
         play();
         int ready = at >= 0 && script[at].x >= 0 && now_us() / 1000 % 10 < 2; // one pulse per reading
+    if (TEST == 10) ap_clock();
         return 1u << 14 | (uint32_t)ready << 19 | (calling ? PIN_CALLS : 0);
     }
     if (a == VOP + 0x10) return vop[4] | (now_us() / FRAME_US > vop_clear ? 2 : 0) | 4;
@@ -707,6 +897,10 @@ uint32_t rd(uint32_t a) {
 void model_start(void) {
     cru[0xec / 4] = cru[0xf0 / 4] = 0xffff; // every clock off, translation on, light off: the worst case
     cru[0xd8 / 4] = cru[0xe4 / 4] = 0xffff;
+    Pass pw;
+    pass_begin(&pw, "a test password", "first");
+    while (TEST >= 10 && !pass_step(&pw, 100)) {}
+    memcpy(ap_pmk, pw.out, 32);
     sdc[0x6c / 4] = 0x5342270a;
     static const uint8_t facts[6] = {0x20, 4, 0x96, 0x02, 0x48, 0x53};
     bus_byte[9 + 1] = 2; // where the facts are: 0x200

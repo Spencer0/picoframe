@@ -1,4 +1,4 @@
-// Settings: how touches reach the screen, and which Wi-Fi network to use.
+// Settings: how touches reach the screen, and joining a Wi-Fi network.
 #include "app.h"
 #include "gfx.h"
 #include "plat.h"
@@ -9,12 +9,49 @@ static Net nets[MAX];
 static int count, scroll, held = NOTHING, drag_y, drag_scroll, moved;
 static int top = H, bottom; // the strip to draw again: a whole screen takes 36 ms, a row 5
 static const char *state;
-static char picked[33];
-static uint64_t look_at;
+static char mine[33]; // the network in use, or being tried
+static int joined;
+static uint64_t look_at, forget_until; // the network in use asks for a second tap
+
+// Typing a password. It never leaves this file except to plat_join, and is wiped after.
+enum { BOX_Y = 250, BOX_H = 76, SHOW_X = 1070 };
+static char asking[33], pass[64];
+static int len, shown, on_show;
 
 static int same(const char *a, const char *b) {
     while (*a && *a == *b) a++, b++;
     return *a == *b;
+}
+
+int settings_secret(void) { return asking[0] != 0; }
+
+static void stop_asking(void) {
+    volatile char *p = pass;
+    for (unsigned i = 0; i < sizeof pass; i++) p[i] = 0;
+    asking[0] = 0, len = 0;
+    app_redraw();
+}
+
+static void ask_for(const char *name) {
+    stop_asking();
+    __builtin_memcpy(asking, name, sizeof asking);
+    shown = on_show = 0;
+    keys_reset();
+}
+
+static void press(int code) {
+    if (code == K_HIDE) return stop_asking();
+    if (code == K_SEND) {
+        if (len < 8) return;
+        plat_join(asking, pass);
+        look_at = 0;
+        return stop_asking();
+    }
+    if (code == K_BACK && len) pass[--len] = 0;
+    else if (code >= 32 && len < 63) pass[len++] = (char)code, pass[len] = 0;
+    else return;
+    redraw(0, BOX_Y - 60, W, BOX_H + 60);
+    if (len == 8 || len == 7) redraw(1100, KB_Y + 270, 180, 90); // Join lights up
 }
 
 static void redo(int from, int to) {
@@ -30,7 +67,8 @@ static void redo_at(int what) {
 }
 
 static void open(uint64_t now) {
-    if (!plat_load("network", picked, sizeof picked)) picked[0] = 0;
+    stop_asking();
+    forget_until = 0;
     held = NOTHING;
     scroll = moved = 0;
     state = plat_wifi(1);
@@ -47,6 +85,16 @@ static int at(int x, int y) {
 }
 
 static void touch(int type, int x, int y, uint64_t now) {
+    if (asking[0]) {
+        int in = hits(x, y, SHOW_X - 10, BOX_Y - 10, 190, BOX_H + 20);
+        if (type == DOWN && y >= KB_Y - 6) press(keys_down(x, y, now));
+        else if (type == DOWN) on_show = in;
+        if (type != UP) return;
+        keys_up();
+        if (on_show && in) shown = !shown, redraw(0, BOX_Y, W, BOX_H);
+        on_show = 0;
+        return;
+    }
     if (type == DOWN) held = at(x, y), drag_y = y, drag_scroll = scroll, moved = 0, redo_at(held);
     if (type == MOVE && drag_y >= LIST_Y && (moved || y - drag_y > 16 || drag_y - y > 16)) {
         moved = 1, held = NOTHING;
@@ -58,12 +106,12 @@ static void touch(int type, int x, int y, uint64_t now) {
     if (type != UP) return;
     if (held != NOTHING && held == at(x, y)) {
         if (held == SWITCH) plat_smooth(plat_smooth(-1) == 1);
-        else if (held == LOOK) state = plat_wifi(1), look_at = now + 300000;
-        else {
-            for (int i = 0; i < count; i++) if (same(nets[i].name, picked)) redo_at(i);
-            __builtin_memcpy(picked, nets[held].name, sizeof picked);
-            plat_save("network", picked, sizeof picked);
-        }
+        else if (held == LOOK) state = plat_wifi(2), look_at = now + 300000;
+        else if (same(nets[held].name, mine) && joined) {
+            if (now >= forget_until) forget_until = now + 3000000;
+            else forget_until = 0, plat_join("", 0), look_at = 0;
+        } else if (nets[held].kind == NET_LOCKED) ask_for(nets[held].name);
+        else if (nets[held].kind == NET_OPEN) plat_join(nets[held].name, 0), look_at = 0;
     }
     redo_at(held);
     held = NOTHING, moved = 0;
@@ -79,16 +127,43 @@ static void padlock(int x, int y) {
     gfx_round(x, y - 18, 24, 18, 5, 0xb9bfe0, 255);
 }
 
+static int draw_asking(uint64_t now, int force) {
+    if (keys_repeat(now)) press(K_BACK);
+    if (!redraw_next(force)) return 0;
+    gfx_gradient(0x161c2a, 0x0c1018);
+    draw_home_button(255, 0);
+    int x = gfx_text(F_DATE, 150, 88, LEFT, "Join ", 0xb9bfe0, 255);
+    gfx_text(F_DATE, x + 14, 88, LEFT, asking, 0xffffff, 255);
+    gfx_text(F_UI, 50, BOX_Y - 24, LEFT, len < 8 ? "Password, at least 8 characters" : "Password", 0xb9bfe0, 255);
+    gfx_round(40, BOX_Y, SHOW_X - 60, BOX_H, 24, 0xffffff, 34);
+    x = 70;
+    if (shown) {
+        const char *p = pass;
+        while (*p && gfx_text_w(F_MONO, p) > SHOW_X - 150) p++;
+        if (*p) x = gfx_text(F_MONO, x, BOX_Y + 48, LEFT, p, 0xffffff, 255);
+    } else for (int i = len > 36 ? len - 36 : 0; i < len; i++, x += 26) gfx_round(x, BOX_Y + 30, 16, 16, 8, 0xffffff, 255);
+    gfx_fill(x + 4, BOX_Y + 18, 3, 40, 0x8fa2ff, 255);
+    gfx_round(SHOW_X, BOX_Y, 170, BOX_H, 24, 0xffffff, 34);
+    gfx_text(F_UI, SHOW_X + 85, BOX_Y + 50, CENTER, shown ? "Hide" : "Show", 0xffffff, 255);
+    keys_draw("Join", "Cancel", 0x3d5afe, 0x8fa2ff, len < 8);
+    return 1;
+}
+
 static int draw(uint64_t now, int force) {
+    if (asking[0]) return draw_asking(now, force);
+    if (forget_until && now >= forget_until) forget_until = 0, redo(LIST_Y, H);
     if (now >= look_at && held == NOTHING && !moved) { // the list holds still under a finger
         static Net fresh[MAX];
         look_at = now + 300000;
         __builtin_memset(fresh, 0, sizeof fresh);
         const char *s = plat_wifi(0);
-        int n = s ? plat_nets(fresh, MAX) : 0;
-        if (s != state || n != count || __builtin_memcmp(fresh, nets, sizeof nets)) {
+        int n = s ? plat_nets(fresh, MAX) : 0, on = 0;
+        const char *name = plat_network(&on);
+        if (s != state || on != joined || !same(name, mine) || n != count || __builtin_memcmp(fresh, nets, sizeof nets)) {
             __builtin_memcpy(nets, fresh, sizeof nets);
-            state = s, count = n, redo(290, H);
+            state = s, count = n, joined = on, redo(290, H);
+            for (int i = 0; i < 32; i++) mine[i] = 0;
+            for (int i = 0; i < 32 && name[i]; i++) mine[i] = name[i];
             if (scroll > most()) scroll = most();
         }
     }
@@ -98,14 +173,14 @@ static int draw(uint64_t now, int force) {
     top = H, bottom = 0;
     gfx_gradient(0x161c2a, 0x0c1018);
     if (count) for (int i = scroll / ROW_H; i < count && i * ROW_H - scroll < LIST_H; i++) {
-        int y = LIST_Y + i * ROW_H - scroll, mine = same(nets[i].name, picked);
+        int y = LIST_Y + i * ROW_H - scroll, ours = same(nets[i].name, mine), kind = nets[i].kind;
         if (y + ROW_H <= gfx_top || y >= gfx_bottom) continue;
-        gfx_round(40, y + 3, 1200, ROW_H - 6, 20, mine ? 0x3d5afe : 0xffffff, i == held ? 90 : mine ? 150 : 16);
+        gfx_round(40, y + 3, 1200, ROW_H - 6, 20, ours ? 0x3d5afe : 0xffffff, i == held ? 90 : ours ? 150 : 16);
         bars(70, y + 50, nets[i].signal, 0xffffff);
-        gfx_text(F_UI, 140, y + 45, LEFT, nets[i].name, 0xffffff, 255);
-        if (mine) gfx_text(F_UI, 1150, y + 45, RIGHT, "Picked", 0xffffff, 255);
-        if (nets[i].open) gfx_text(F_UI, mine ? 1030 : 1206, y + 45, RIGHT, "Open", 0xf2b632, 255);
-        else padlock(1182, y + 47);
+        gfx_text(F_UI, 140, y + 45, LEFT, nets[i].name, 0xffffff, kind == NET_OTHER ? 110 : 255);
+        if (kind == NET_LOCKED) padlock(1182, y + 47);
+        else if (!ours) gfx_text(F_UI, 1206, y + 45, RIGHT, kind == NET_OPEN ? "Open" : "Not supported", kind == NET_OPEN ? 0xf2b632 : 0xb9bfe0, 255);
+        if (ours && joined) gfx_text(F_UI, 1150, y + 45, RIGHT, forget_until ? "Tap again to forget" : "Connected", 0xffffff, 255);
     }
     // What scrolled out of the list goes under the rest.
     if (gfx_top < LIST_Y) {

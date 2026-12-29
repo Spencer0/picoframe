@@ -20,10 +20,13 @@ const char *plat_other(void); // another system the frame can restart into, or 0
 void plat_leave(void);        // do that
 
 // Settings. The first two return 0 on a system that cannot do it.
-typedef struct { char name[33]; signed char signal; char open; } Net; // signal in dBm, about -30 good to -90 bad
+enum { NET_LOCKED, NET_OPEN, NET_OTHER }; // needs a password, needs none, or a kind we cannot join
+typedef struct { char name[33]; signed char signal; char kind; } Net; // signal in dBm, about -30 good to -90 bad
 int plat_smooth(int on);            // 1 always waits for the screen, 0 shows touches at once; -1 only asks. Returns 1 + what is set
-const char *plat_wifi(int look);    // what Wi-Fi is doing; look starts another look around
+const char *plat_wifi(int look);    // what Wi-Fi is doing; 1 looks around unless it is in use, 2 always
 int plat_nets(Net *out, int max);   // the networks nearby, strongest first, each name once
+const char *plat_network(int *joined); // the network we use or try to, or ""
+void plat_join(const char *name, const char *password); // password 0: an open network. No name: forget the one we have
 void plat_log(const char *s);
 int plat_load(const char *name, void *buf, int len); // 1 if exactly len bytes were read
 void plat_save(const char *name, const void *buf, int len);

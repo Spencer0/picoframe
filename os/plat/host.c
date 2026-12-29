@@ -4,6 +4,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include "../core/app.h"
+#include "../core/crypto.h"
 #include "../core/gfx.h"
 #include "../core/plat.h"
 
@@ -32,7 +33,11 @@ void plat_leave(void) {}
 static int smooth, looks, net_count;
 static Net nets[20];
 int plat_smooth(int on) { return 1 + (on < 0 ? smooth : (smooth = on)); }
-const char *plat_wifi(int look) { return looks += look, "Pick your network"; }
+const char *plat_wifi(int look) { return looks += !!look, "Pick your network"; }
+static char net[33], net_pass[64];
+static int net_on;
+const char *plat_network(int *joined) { return *joined = net_on, net; }
+void plat_join(const char *name, const char *password) { strcpy(net, name), strcpy(net_pass, password ? password : ""), net_on = 0; }
 int plat_nets(Net *out, int max) { return memcpy(out, nets, sizeof *nets * (net_count < max ? net_count : max)), net_count; }
 int plat_link(void) { return link_up; }
 int plat_send(const char *line) {
@@ -92,6 +97,22 @@ int main(int argc, char **argv) {
     CHECK(g2048_stuck((uint8_t[]){1, 2, 1, 2, 2, 1, 2, 1, 1, 2, 1, 2, 2, 1, 2, 1}));
     CHECK(!g2048_stuck((uint8_t[]){1, 2, 1, 2, 2, 1, 2, 1, 1, 2, 1, 2, 2, 1, 2, 2}));
     CHECK(!g2048_stuck((uint8_t[]){1, 2, 1, 2, 2, 1, 2, 1, 1, 2, 1, 2, 2, 1, 2, 0}));
+
+    // The maths behind Wi-Fi passwords, against published answers: RFC 2202, IEEE 802.11 annex J, RFC 3394.
+    uint8_t made[40], aes_key[16], data[16];
+    Hmac h;
+    Pass pw;
+    hmac_key(&h, "Jefe", 4);
+    hmac_sha1(&h, "what do ya want for nothing?", 28, made);
+    CHECK(!memcmp(made, "\xef\xfc\xdf\x6a\xe5\xeb\x2f\xa2\xd2\x74\x16\xd5\xf1\x84\xdf\x9c\x25\x9a\x7c\x79", 20));
+    pass_begin(&pw, "password", "IEEE");
+    while (!pass_step(&pw, 100)) {}
+    CHECK(!memcmp(pw.out, "\xf4\x2c\x6f\xc5\x2d\xf0\xeb\xef\x9e\xbb\x4b\x90\xb3\x8a\x5f\x90"
+                          "\x2e\x83\xfe\x1b\x13\x5a\x70\xe2\x3a\xed\x76\x2e\x97\x10\xa1\x2e", 32));
+    for (int i = 0; i < 16; i++) aes_key[i] = (uint8_t)i, data[i] = (uint8_t)(i * 17);
+    aes_wrap(aes_key, data, 16, made);
+    CHECK(!memcmp(made, "\x1f\xa6\x8b\x0a\x81\x12\xb4\x47\xae\xf3\x4b\xd8\xfb\x5a\x7b\x82\x9d\x3e\x86\x23\x71\xd2\xcf\xe5", 24));
+    CHECK(aes_unwrap(aes_key, made, 24, made) && !memcmp(made, data, 16));
 
     uint64_t now = 1000000;
     app_start(HOME, now);
@@ -256,33 +277,84 @@ int main(int argc, char **argv) {
     app_draw(now);
     CHECK(app_current() == SETTINGS && looks == 1);
     net_count = 14;
-    for (int i = 0; i < 14; i++) sprintf(nets[i].name, "Network %d", i + 1), nets[i].signal = -40 - i * 4, nets[i].open = i == 2;
+    for (int i = 0; i < 14; i++) sprintf(nets[i].name, "Network %d", i + 1), nets[i].signal = -40 - i * 4, nets[i].kind = i == 2 ? NET_OPEN : i == 3 ? NET_OTHER : NET_LOCKED;
     CHECK(app_draw(now += 400000) == 1 && app_draw(now += 400000) == 0);
     TAP(1150, 190);
     CHECK(smooth == 1 && app_draw(now) == 1);
+#define ALL_PARTS while (app_draw(now)) gfx_clip(0, 0, W, H)
+    TAP(500, 376 + 68 * 3 + 30); // a kind we cannot join
+    ALL_PARTS;
+    CHECK(!app_secret() && !net[0]);
     TAP(500, 376 + 68 + 30);
-    app_draw(now);
-    shot(dir, "settings");
-    char picked[33];
-    CHECK(plat_load("network", picked, 33) && !strcmp(picked, "Network 2"));
-    app_touch(DOWN, 500, 700, now), app_touch(MOVE, 500, -900, now), app_touch(UP, 500, -900, now);
-    app_draw(now);
-    shot(dir, "settings_end");
-    static uint32_t was[W * H]; // drawing only the changed strip must match drawing everything
-    for (int i = 0; i < 6; i++) {
-        static const int xs[6] = {500, 500, 1150, 1100, 500, 1150}, ys[6] = {600, 390, 190, 326, 740, 190};
-        for (int k = 0; k < 2; k++) {
-            app_touch(k ? UP : DOWN, xs[i], ys[i], now);
-            CHECK(app_draw(now) == 1 && gfx_bottom - gfx_top < H);
-            memcpy(was, gfx_px, sizeof was);
-            app_redraw(), app_draw(now);
-            CHECK(!memcmp(was, gfx_px, sizeof was));
-        }
+    ALL_PARTS;
+    CHECK(app_secret());
+    static uint32_t was[W * H];
+    // Every key: what it types, and that drawing only the changed parts matches drawing everything.
+    // f R(shift) 7(123) [(page 2) delete delete ... then a password of 9
+    static const int kx[] = {64 + 3 * 128 + 60, 90, 3 * 128 + 60, 80, 6 * 128 + 60, 90, 60, 1180, 80, 90, 64, 1180, 1180, 1180, 1180, 1180};
+    static const int ky[] = {575, 665, 485, 755, 485, 665, 485, 665, 755, 665, 485, 665, 665, 665, 665, 665};
+    for (int i = 0; i < 16; i++) {
+        app_touch(DOWN, kx[i], ky[i], now);
+        CHECK(app_draw(now) == 1);
+        ALL_PARTS;
+        memcpy(was, gfx_px, sizeof was);
+        app_redraw(), app_draw(now);
+        CHECK(!memcmp(was, gfx_px, sizeof was));
+        app_touch(UP, kx[i], ky[i], now);
+        ALL_PARTS;
+        memcpy(was, gfx_px, sizeof was);
+        app_redraw(), app_draw(now);
+        CHECK(!memcmp(was, gfx_px, sizeof was));
+        if (i == 9) shot(dir, "password_keys");
     }
-    strcpy(picked, "Network 2"), plat_save("network", picked, 33);
-    CHECK(plat_load("network", picked, 33) && !strcmp(picked, "Network 2"));
-    TAP(500, 750);
-    CHECK(plat_load("network", picked, 33) && !strcmp(picked, "Network 14"));
+    for (int i = 0; i < 7; i++) TAP(64 + 128 * i, 485);
+    TAP(1180, 755); // 7 is too short
+    CHECK(app_secret() && !net[0]);
+    TAP(64, 665), TAP(320, 665), TAP(80, 755), TAP(64 + 128, 485); // Z shifted, then a digit
+    ALL_PARTS;
+    shot(dir, "password");
+    TAP(1150, 290);
+    ALL_PARTS;
+    shot(dir, "password_shown");
+    TAP(1180, 755);
+    CHECK(!strcmp(net, "Network 2") && !strcmp(net_pass, "qwertyuX2") && !app_secret());
+    ALL_PARTS;
+    CHECK(app_draw(now += 400000) == 0);
+    net_on = 1;
+    CHECK(app_draw(now += 400000) == 1);
+    shot(dir, "settings");
+    TAP(500, 376 + 68 + 30); // one tap must not forget it
+    ALL_PARTS;
+    CHECK(net[0]);
+    now += 3500000;
+    ALL_PARTS;
+    TAP(500, 376 + 68 + 30);
+    CHECK(net[0]);
+    TAP(500, 376 + 68 + 30);
+    CHECK(!net[0]);
+    ALL_PARTS;
+    now += 400000;
+    ALL_PARTS;
+    TAP(500, 376 + 68 * 2 + 30);
+    CHECK(!strcmp(net, "Network 3") && !net_pass[0]);
+    now += 400000;
+    ALL_PARTS;
+    app_touch(DOWN, 500, 700, now), app_touch(MOVE, 500, -900, now), app_touch(UP, 500, -900, now);
+    ALL_PARTS;
+    shot(dir, "settings_end");
+    for (int i = 0; i < 6; i++) {
+        static const int xs[6] = {500, 500, 1150, 1100, 60, 1150}, ys[6] = {600, 390, 190, 326, 740, 190};
+        app_touch(DOWN, xs[i], ys[i], now);
+        CHECK(app_draw(now) == 1 && gfx_bottom - gfx_top < H);
+        memcpy(was, gfx_px, sizeof was);
+        app_redraw(), app_draw(now);
+        CHECK(!memcmp(was, gfx_px, sizeof was));
+        app_touch(UP, xs[i], ys[i], now);
+        ALL_PARTS;
+        if (app_secret()) TAP(1030, 755);
+        CHECK(!app_secret());
+        ALL_PARTS;
+    }
     app_touch(DOWN, 500, 400, now), app_touch(MOVE, 500, 9000, now), app_touch(UP, 500, 9000, now);
     TAP(1100, 326);
     CHECK(looks == 3);

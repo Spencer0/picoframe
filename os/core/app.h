@@ -23,8 +23,23 @@ void weather_line(const char *line);
 void code_line(const char *line);
 void weather_icon(float cx, float cy, float s, int code, int day);
 int app_tilt(int up, uint64_t now); // up: -1000 to 1000, gravity along the screen. 1 when upside down
+int app_secret(void); // 1 while a password is being typed: keep touches out of the log
+int settings_secret(void);
 void app_redraw(void);              // draw everything next time
 int app_draw(uint64_t now); // times are microseconds from any fixed point
+
+// For a change to a small part of the picture: ask for each part, the most urgent first.
+void redraw(int x, int y, int w, int h);
+void redraw_all(void);
+int redraw_next(int force); // in draw: limits drawing to the next part, 0 if there is none
+
+// The keyboard fills the screen from KB_Y down.
+enum { K_SHIFT = 1, K_BACK, K_SYM, K_SEND, K_HIDE, KB_Y = 440 };
+void keys_reset(void);
+int keys_down(int x, int y, uint64_t now); // the character, or one of the above; 0 between the keys
+void keys_up(void);
+int keys_repeat(uint64_t now); // 1 each time a held Delete should delete again
+void keys_draw(const char *send, const char *hide, uint32_t color, uint32_t lit, int dim);
 
 void draw_home_button(int a, int pressed);
 int hits(int x, int y, int rx, int ry, int rw, int rh);

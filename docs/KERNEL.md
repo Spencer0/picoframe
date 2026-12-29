@@ -29,7 +29,7 @@ watchdog. `kernel` replaces the spare copy of the working OS; `install` puts it 
 | Storage | saves scores and settings. Saving, and loading after a restart, seen in the frame's log; not yet tried by pulling the plug |
 | Clock | the last time saved, or when the image was built if later. Loses the time spent switched off |
 | USB | the PC sees an adb device named `picoframe`. Weather and the time through the bridge seen on the frame. Code works too: Claude on the PC can rebuild this system from the frame, see AGENT.md |
-| Wi-Fi | the chip starts and lists the networks nearby. Joining one is not written yet |
+| Wi-Fi | lists the networks nearby and joins one with a password (WPA2). No internet traffic yet |
 | Processor speed | 1008 MHz as in Linux, up from U-Boot's 600. 889 pictures in 33 s on the frame, all identical |
 | Other three cores | not used |
 
@@ -56,8 +56,16 @@ adb -s picoframe shell wifi scan    # look again; ask with `wifi` two seconds la
   `wifi.c` follows it closely, so it is GPL-2.0 too, and so is a kernel built with it.
 - **Under Linux** the maker's `rk915.ko` works with this same chip: `insmod /system/lib/modules/rk915.ko`, then
   `ifconfig wlan0 up`. Useful to compare with.
-- **To do:** joining (the chip leaves that to us: authentication, WPA2, keys), then an address, TCP and TLS. The address
-  the chip uses in the air (`mac` in `wifi.c`) is made up and the same for every frame running this.
+- **Joining** is `os/kernel/join.c`; the chip only does the radio and the encryption. Say hello, ask to join, then the four
+  WPA2 messages. A network is retried after 2, 4, 8 and so on to 60 s when it goes away, and at every start.
+  The maths is in `os/core/crypto.c`. It joins open and WPA2 (AES) networks, not WPA3-only ones or ones that insist on
+  protected management frames.
+- **The password** is typed in Settings and never stored or logged: while that screen is open the log leaves out where
+  touches land. The key made from it is saved on the chip, unencrypted, so whoever has the frame can get on the network.
+- **Once on**, it asks the router for an address and logs the offer without taking it, as proof that traffic passes both ways.
+- **Seen on the frame:** a real router let us ask to join and turned down a wrong password, about 8 s after pressing Join.
+  The right password is not tried on a real router yet.
+- **To do:** take the address, then names, TCP and TLS. The random numbers in `join.c` are fine for WPA2, not yet for TLS.
 
 ## USB
 

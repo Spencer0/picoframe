@@ -17,7 +17,8 @@ void klog(const char *f, ...); // %s, %d, %u, %x (always 8 digits), %c
 
 // The emulator can be built to misbehave: 1 no touch chip, 2 it stops once, 3 a crash,
 // 5 no storage chip, 6 someone else's data in our area, 7 the power goes during a save,
-// 8 the PC asked for a test run, 9 a PC on the USB cable, 10 Wi-Fi, 11 Wi-Fi without its chip.
+// 8 the PC asked for a test run, 9 a PC on the USB cable, 10 Wi-Fi, 11 Wi-Fi without its chip,
+// 12 Wi-Fi with the wrong password.
 #ifndef TEST
 #define TEST 0
 #endif
@@ -67,6 +68,7 @@ int log_length(void);
 void wifi_poll(void);
 void wifi_end(void);
 const char *wifi_report(int again);
+void store_loaded(void); // in join.c: the saves are there, so go back to the network we know
 
 // usb.c: the cable to the PC, and plat_link and plat_send
 void usb_poll(void); // call as often as possible

@@ -6,8 +6,8 @@
 // The chip forgets its program whenever power is off. We switch it on, find it on the bus, send
 // the program, then talk in messages: a header, a number for what it is, and the rest.
 // Everything happens a little at a time, so touch never waits for more than a few milliseconds.
-#include "hw.h"
-#include "../core/plat.h"
+#include "wifi.h"
+#include "../core/crypto.h"
 
 enum { SD = 0x10218000, CTRL = SD, PWREN = SD + 4, CLKDIV = SD + 8, CLKSRC = SD + 0xc, CLKENA = SD + 0x10, TMOUT = SD + 0x14,
        CTYPE = SD + 0x18, BLKSIZ = SD + 0x1c, BYTCNT = SD + 0x20, INTMASK = SD + 0x24, CMDARG = SD + 0x28, CMD = SD + 0x2c,
@@ -106,12 +106,12 @@ static void tell(uint32_t at, int value) { // the chip picks each one up itself
 // ---- messages ------------------------------------------------------------
 
 typedef struct { uint32_t own[2], frames, payload, id, len, more; } Msg;
-enum { C_RESET = 0, C_SCAN = 1, C_POWER = 10, C_INTERFACE = 15, C_CHANNEL = 23 };
-enum { E_FRAME = 0, E_SCANNED = 5, E_RESET = 8, E_TAKEN = 17, E_CHANNEL = 18, E_TROUBLE = 25, E_STOP = 26, E_GO_ON = 27, E_SEVERAL = 30 };
+enum { C_RESET = 0, C_SCAN = 1, C_KEY = 4, C_FRAME = 7, C_POWER = 10, C_INTERFACE = 15, C_CHANNEL = 23, C_CONFIG = 24, C_QUEUE = 26 };
+enum { E_FRAME = 0, E_SENT = 1, E_GONE = 2, E_SCANNED = 5, E_RESET = 8, E_TAKEN = 17, E_CHANNEL = 18, E_TROUBLE = 25, E_STOP = 26, E_GO_ON = 27, E_SEVERAL = 30 };
 
 static struct __attribute__((packed, aligned(4))) {
     Msg h;
-    uint8_t b[640];
+    uint8_t b[700];
 } out;
 static uint32_t in[(33 * 1024) / 4];
 static uint32_t next_len, frames, messages;
@@ -126,9 +126,16 @@ static uint8_t *put32(uint8_t *p, uint32_t v) {
     return p;
 }
 
+// Settings, by their bit
+enum { S_RATES = 0, S_SLOT = 1, S_NUMBER = 5, S_ABILITIES = 6, S_NETWORK = 9, S_BEACONS = 10, S_INTERVAL = 11, S_DTIM = 12, S_JOINED = 14, S_CHANNEL = 15 };
+typedef struct { uint8_t key[32], group, index, len, off; } Key;
+typedef struct { uint32_t len, locked; uint8_t b[640]; } Frame;
+static Station ours;    // the network we are tuned to
+static uint64_t packet; // counts what we lock with the current key; must never repeat
+
 static uint32_t longest; // the most one step has kept everything else waiting, and which
 static int longest_in, was_in;
-static uint8_t mac[6] = {0x02, 'p', 'i', 'c', 'o', 1}; // 02: made up by us, not a maker's number
+uint8_t mac[6]; // made up in join.c, and kept with the network
 
 static void send_reset(void) {
     uint8_t *p = out.b;
@@ -156,6 +163,64 @@ static void send_channel(uint32_t n) {
     send(C_CHANNEL, 20);
 }
 
+// One setting of our connection. The chip looks only at the field its bit names.
+static void send_config(int bit, uint32_t value) {
+    static const uint8_t field[16] = {0, 4, 0, 0, 12, 16, 20, 24, 28, 51, 32, 37, 36, 57, 58, 59};
+    memset(out.b, 0, 60);
+    put32(out.b, 1u << bit);
+    if (bit == S_NETWORK) memcpy(out.b + 51, ours.id, 6);
+    else if (bit == S_RATES) put32(out.b + 4, value);
+    else if (bit == S_SLOT) put32(out.b + 8, value);
+    else if (bit == S_DTIM || bit >= 13) out.b[field[bit]] = (uint8_t)value;
+    else put32(out.b + field[bit], value);
+    memcpy(out.b + 45, mac, 6);
+    send(C_CONFIG, 60);
+}
+
+static void send_queue(uint32_t n) { // how eagerly each of the four queues takes its turn: all as usual
+    uint8_t *p = put32(put32(put32(put32(put32(put32(put32(out.b, n), 2), 0), 15), 1023), 0), 0);
+    memcpy(p, mac, 6);
+    send(C_QUEUE, 34);
+}
+
+static void send_key(const Key *k) {
+    memset(out.b, 0, 72);
+    uint8_t *p = put32(put32(put32(put32(out.b, 0), k->off), k->group), k->len == 32 ? 2 : 3); // TKIP or AES
+    p = put32(put32(put32(p, k->index), k->len), 6);
+    memcpy(p, ours.id, 6), memcpy(p + 6, k->key, 32);
+    send(C_KEY, 72);
+}
+
+// A frame goes in two parts: what to do with it, then the frame itself.
+static void send_frame(Frame *f) {
+    static uint32_t sequence;
+    enum { SIZE = 517 - 28, BLOCK = 3, HEAD = 24 }; // BLOCK: which of the chip's places for frames
+    uint8_t *p = out.b, *b = f->b;
+    uint32_t len = f->len, head = HEAD;
+    if (f->locked) { // room for the packet number the encryption counts with; the chip does the rest
+        for (uint32_t i = len; i-- > HEAD;) b[i + 8] = b[i];
+        packet++;
+        for (int i = 0; i < 6; i++) b[HEAD + (i < 2 ? i : i + 2)] = (uint8_t)(packet >> i * 8);
+        b[HEAD + 2] = 0, b[HEAD + 3] = 0x20;
+        b[1] |= 0x40;
+        len += 8, head += 8;
+    }
+    sequence += 16;
+    b[22] = (uint8_t)sequence, b[23] = (uint8_t)(sequence >> 8);
+    memset(p, 0, SIZE);
+    p[1] = 3;                 // the most urgent queue
+    put32(p + 2, BLOCK), put32(p + 6, 1), put32(p + 10, len);
+    p[83] = 1;                // one rate, five tries
+    p[88] = 1, p[92] = 5, p[96] = (uint8_t)(ours.lowest ? ours.lowest : 2), p[104] = 1;
+    p[111] = (uint8_t)f->locked;
+    put32(p + 112, head);
+    memcpy(p + 117, b, head);
+    memcpy(p + 233, b + 22, 2);
+    if (f->locked) memcpy(p + 237, b + HEAD, 8);
+    out.h = (Msg){{0, 0}, 3 << 16 | BLOCK, 0, C_FRAME, sizeof(Msg) + SIZE, 0};
+    if (move(1, 0, &out, sizeof(Msg) + SIZE)) move(1, 0, b, len);
+}
+
 static void send_scan(void) {
     static const uint8_t rates[16] = {1, 8, 2, 4, 11, 22, 12, 18, 24, 36, 50, 4, 48, 72, 96, 108};
     enum { CHANNELS = 13 };
@@ -169,21 +234,51 @@ static void send_scan(void) {
 
 // ---- the networks nearby -------------------------------------------------
 
-typedef struct { uint8_t id[6], name[33], channel, open; int signal, seen; } Station;
+static int tuned; // to ours
+static int memcmp6(const uint8_t *a, const uint8_t *b) { return !equal(a, b, 6); }
 static Station nets[48];
 static int net_count, looks; // a network stays until it is missed in two looks around
 
+// 2.4 GHz networks list their rates in 500 kbit/s; the top bit marks what everyone must know.
+static void on_rates(Station *x, const uint8_t *r, uint32_t n) {
+    static const uint8_t all[12] = {2, 4, 11, 22, 12, 18, 24, 36, 48, 72, 96, 108};
+    for (uint32_t i = 0; i < n; i++) {
+        if (!(r[i] & 0x80)) continue;
+        for (int k = 0; k < 12; k++) if ((r[i] & 0x7f) == all[k]) {
+            x->basic |= (uint16_t)(1 << k);
+            if (!x->lowest || all[k] < x->lowest) x->lowest = all[k];
+        }
+    }
+}
+
+// Can we join it with a password? r: its description of how it wants to be spoken to.
+static int kind_of(const uint8_t *r, uint32_t n) {
+    #define SUITE(i, k) ((i) + 4 <= n && !r[i] && r[(i) + 1] == 0x0f && r[(i) + 2] == 0xac && r[(i) + 3] == (k))
+    if (n < 8 || r[0] != 1 || !(SUITE(2, 4) || SUITE(2, 2))) return NET_OTHER;
+    int aes = 0, password = 0;
+    uint32_t i = 8, count = r[6];
+    for (; count && i + 4 <= n; count--, i += 4) aes |= SUITE(i, 4);
+    if (i + 2 > n) return NET_OTHER;
+    for (count = r[i], i += 2; count && i + 4 <= n; count--, i += 4) password |= SUITE(i, 2);
+    return aes && password && !(i < n && r[i] & 0x40) ? NET_LOCKED : NET_OTHER; // 0x40: insists on protected management
+    #undef SUITE
+}
+
 static void on_beacon(const uint8_t *f, uint32_t n, int signal, int channel) {
     if (n < 36) return;
-    Station x = {.channel = (uint8_t)channel, .signal = signal, .seen = looks, .open = !(f[34] & 0x10)};
+    if (tuned && !memcmp6(f + 16, ours.id)) join_beacon();
+    Station x = {.channel = (uint8_t)channel, .signal = signal, .seen = looks, .kind = f[34] & 0x10 ? NET_OTHER : NET_OPEN,
+                 .interval = (uint16_t)(f[32] | f[33] << 8), .abilities = (uint16_t)(f[34] | f[35] << 8), .dtim = 1};
     memcpy(x.id, f + 16, 6);
     for (uint32_t i = 36; i + 2 <= n && i + 2 + f[i + 1] <= n; i += 2 + f[i + 1]) {
         if (f[i] == 0 && f[i + 1] <= 32) memcpy(x.name, f + i + 2, f[i + 1]);
         if (f[i] == 3 && f[i + 1] == 1) x.channel = f[i + 2];
+        if (f[i] == 1 || f[i] == 50) on_rates(&x, f + i + 2, f[i + 1]);
+        if (f[i] == 5 && f[i + 1] >= 4) x.dtim = f[i + 3];
+        if (f[i] == 48 && f[i + 1] <= sizeof x.rsn - 2) memcpy(x.rsn, f + i, f[i + 1] + 2u), x.kind = (uint8_t)kind_of(f + i + 2, f[i + 1]);
     }
     int k = 0;
-    while (k < net_count && (nets[k].id[0] != x.id[0] || nets[k].id[1] != x.id[1] || nets[k].id[2] != x.id[2] || nets[k].id[3] != x.id[3] ||
-                             nets[k].id[4] != x.id[4] || nets[k].id[5] != x.id[5])) k++;
+    while (k < net_count && memcmp6(nets[k].id, x.id)) k++;
     if (k == (int)(sizeof nets / sizeof *nets)) return;
     if (k < net_count && !x.name[0]) memcpy(x.name, nets[k].name, sizeof x.name);
     nets[k] = x;
@@ -196,14 +291,28 @@ enum { OFF, POWER_ON, FIND, SETUP, PROGRAM, CHECK, START, WAKING, SEND_PATCH, PA
 static int state = OFF, tries, scanning;
 static uint32_t at, card;
 static uint64_t next_at, limit, began, sent_at;
-static uint8_t todo[8];
-static int todo_n, todo_i, waiting, held;
+// What to do, in order. Each waits until the chip is done with the one before.
+enum { D_RESET, D_POWER, D_INTERFACE, D_CHANNEL, D_SCAN, D_QUEUE, D_KEY, D_FRAME, D_CONFIG }; // D_CONFIG plus a setting
+enum { TODO = 40, FRAMES = 6 };
+static struct { uint8_t what; uint32_t value; } todo[TODO];
+static uint32_t todo_n, todo_i; // both only count up
+static int waiting, held, doing;
+static Frame out_frames[FRAMES];
+static Key out_keys[4];
+static uint32_t frame_n, key_n;
 static uint32_t chunk[1024];
 
-static void queue(int what) { if (todo_n < 8) todo[todo_n++] = (uint8_t)what; }
+static void queue(int what, uint32_t value) {
+    if (todo_n - todo_i == TODO) return klog("wifi: too much to do");
+    todo[todo_n % TODO].what = (uint8_t)what, todo[todo_n % TODO].value = value;
+    todo_n++;
+}
 
 static void broken(const char *why) {
     klog("wifi: %s", why);
+    tuned = 0;
+    join_lost("the chip stopped");
+    todo_i = todo_n;
     if (state >= POWER_ON) wr(GPIO1, rd(GPIO1) & ~(uint32_t)POWER);
     if (++tries < 3) state = POWER_ON, at = 0, next_at = now_us() + 500000;
     else state = BROKEN, klog("wifi: given up");
@@ -217,17 +326,28 @@ static void on_message(uint8_t *m, uint32_t len) {
     case E_FRAME: {
         const uint8_t *f = m + h.len;
         frames++;
-        if (h.len < 68 || h.len > len || (f[0] != 0x80 && f[0] != 0x50)) return; // beacons, and answers to our question
-        return on_beacon(f, len - h.len, (int8_t)m[33], m[49]);
+        if (h.len < 68 || h.len > len) return;
+        if (h.more) f -= 2; // some come two bytes early
+        if (f[0] == 0x80 || f[0] == 0x50) return on_beacon(f, len - h.len, (int8_t)m[33], m[49]); // beacons, and answers to our question
+        if (!m[34]) join_heard(f, len - h.len);
+        return;
     }
     case E_RESET:
         m[sizeof(Msg) + 29] = 0;
         klog("wifi: running after %u ms, version %s %s", (uint32_t)(now_us() - began) / 1000, m + sizeof(Msg), m + sizeof(Msg) + 6);
         waiting = 0;
         return;
-    case E_TAKEN: waiting = 0; return;
+    case E_TAKEN:
+        if (doing != D_FRAME && doing != D_CHANNEL) waiting = 0;
+        return;
+    case E_SENT:
+        if (doing != D_FRAME || !waiting) return;
+        waiting = 0;
+        return join_sent(!m[29]);
+    case E_GONE: return join_lost("the chip lost the network");
     case E_SCANNED:
         scanning = 0;
+        if (tuned) queue(D_CHANNEL, ours.channel), queue(D_CONFIG + S_BEACONS, 1);
         for (int i = 0; i < net_count; i++) if (nets[i].seen < looks - 1) nets[i--] = nets[--net_count];
         klog("wifi: %d networks nearby, %u messages, longest step %u us in state %d", net_count, messages, longest, longest_in);
         longest = 0;
@@ -238,7 +358,9 @@ static void on_message(uint8_t *m, uint32_t len) {
     case E_TROUBLE: return broken("the chip reports trouble");
     case E_STOP: held = 1; return;
     case E_GO_ON: held = 0; return;
-    case E_CHANNEL: return;
+    case E_CHANNEL:
+        if (doing == D_CHANNEL) waiting = 0;
+        return;
     default: klog("wifi: message %u, %u bytes", h.id, len);
     }
 }
@@ -288,20 +410,28 @@ static void run_step(void) {
         return receive();
     }
     was = calls;
-    if (waiting && now_us() - sent_at > (todo[todo_i - 1] == C_RESET ? 3000000u : 500000u)) {
-        klog("wifi: no answer to %d", todo[todo_i - 1]);
-        if (todo[todo_i - 1] == C_RESET) return broken("it did not start");
+    if (waiting && now_us() - sent_at > (doing == D_RESET ? 3000000u : 500000u)) {
+        klog("wifi: no answer to %d", doing);
         waiting = 0;
+        if (doing == D_RESET) return broken("it did not start");
+        if (doing == D_FRAME) join_sent(0);
     }
     if (waiting || held || todo_i == todo_n) return;
-    int what = todo[todo_i++];
+    doing = todo[todo_i % TODO].what;
+    uint32_t v = todo[todo_i % TODO].value;
+    todo_i++;
     sent_at = now_us(), waiting = 1;
-    if (what == C_RESET) tell(R_NOTIFY, 3), send_reset();
-    else if (what == C_POWER) put32(put32(out.b, 0), 20), send(C_POWER, 8);
-    else if (what == C_INTERFACE) send_interface();
-    else if (what == C_CHANNEL) send_channel(1);
-    else if (what == C_SCAN) send_scan();
-    if (todo_i == todo_n) todo_i = todo_n = waiting = 0;
+    switch (doing) {
+    case D_RESET: tell(R_NOTIFY, 3), send_reset(); break;
+    case D_POWER: put32(put32(out.b, 0), 20), send(C_POWER, 8); break;
+    case D_INTERFACE: send_interface(); break;
+    case D_CHANNEL: send_channel(v); break;
+    case D_SCAN: send_scan(); break;
+    case D_QUEUE: send_queue(v); break;
+    case D_KEY: send_key(&out_keys[v]); break;
+    case D_FRAME: send_frame(&out_frames[v]); break;
+    default: send_config(doing - D_CONFIG, v);
+    }
 }
 
 static int find_chip(void) { // the usual way to wake anything on an SD bus
@@ -441,8 +571,10 @@ static void step(void) {
         wr(GPIO2 + 0x3c, rd(GPIO2 + 0x3c) | CALLS);
         wr(GPIO2 + 0x30, rd(GPIO2 + 0x30) | CALLS);
         wr(GPIO2 + 0x4c, CALLS);
-        todo_n = todo_i = waiting = held = 0, next_len = 0;
-        queue(C_RESET), queue(C_POWER), queue(C_INTERFACE), queue(C_CHANNEL), queue(C_SCAN);
+        waiting = held = 0, next_len = 0;
+        queue(D_RESET, 0), queue(D_POWER, 0), queue(D_INTERFACE, 0);
+        for (uint32_t i = 0; i < 4; i++) queue(D_QUEUE, i);
+        queue(D_CHANNEL, 1), queue(D_SCAN, 0);
         scanning = 1;
         state = RUN;
         break;
@@ -462,8 +594,9 @@ static void step(void) {
 }
 
 void wifi_poll(void) {
-    if (state == OFF || state == BROKEN) return;
     uint64_t t = now_us();
+    join_poll();
+    if (state == OFF || state == BROKEN) return;
     step();
     uint32_t took = (uint32_t)(now_us() - t);
     if (took > longest) longest = took, longest_in = was_in;
@@ -475,14 +608,85 @@ void wifi_end(void) { // before a restart: the next kernel finds it off
     state = OFF;
 }
 
-static void look(void) { // also starts the chip, if it is off
+// ---- for join.c ----------------------------------------------------------
+
+int radio(void) {
+    return state == OFF ? RADIO_OFF : state == BROKEN ? RADIO_BROKEN :
+           state == RUN && !scanning && !waiting && todo_i == todo_n ? RADIO_READY : RADIO_BUSY;
+}
+
+void radio_look(int again) {
     if (state == OFF || state == BROKEN) state = POWER_ON, at = 0, tries = 0, began = 0, next_at = 0;
-    else if (state == RUN && !scanning) looks++, scanning = 1, queue(C_SCAN);
+    else if (again && state == RUN && !scanning) {
+        looks++, scanning = 1;
+        if (tuned) queue(D_CONFIG + S_BEACONS, 0);
+        queue(D_SCAN, 0);
+    }
+}
+
+const Station *radio_find(const char *name) {
+    const Station *best = 0;
+    for (int i = 0; i < net_count; i++) {
+        uint32_t n = (uint32_t)strlen(name);
+        if (n == strlen((char *)nets[i].name) && equal(name, nets[i].name, n) &&
+            (!best || (best->kind == NET_OTHER) > (nets[i].kind == NET_OTHER) ||
+             ((best->kind == NET_OTHER) == (nets[i].kind == NET_OTHER) && nets[i].signal > best->signal))) best = &nets[i];
+    }
+    return best;
+}
+
+void radio_tune(const Station *s) {
+    ours = *s;
+    tuned = 1;
+    queue(D_CHANNEL, s->channel);
+    queue(D_CONFIG + S_NETWORK, 0);
+    queue(D_CONFIG + S_RATES, s->basic ? s->basic : 0x153);
+    queue(D_CONFIG + S_SLOT, s->abilities >> 10 & 1);
+    queue(D_CONFIG + S_INTERVAL, s->interval);
+    queue(D_CONFIG + S_BEACONS, 1); // only its own
+}
+
+void radio_joined(int number) {
+    tries = 0;
+    queue(D_CONFIG + S_JOINED, 0);
+    queue(D_CONFIG + S_NUMBER, (uint32_t)number);
+    queue(D_CONFIG + S_CHANNEL, ours.channel);
+    queue(D_CONFIG + S_ABILITIES, ours.abilities);
+    queue(D_CONFIG + S_DTIM, ours.dtim);
+}
+
+static uint8_t has_key; // bit 0 our own, the others the group's
+
+void radio_key(int group, int index, const uint8_t *key, int len) {
+    Key *k = &out_keys[key_n % 4];
+    *k = (Key){.group = (uint8_t)group, .index = (uint8_t)index, .len = (uint8_t)len, .off = !key};
+    if (key) memcpy(k->key, key, (size_t)len), has_key |= (uint8_t)(group ? 2 << index : 1);
+    if (key && !group) packet = 0;
+    queue(D_KEY, key_n++ % 4);
+}
+
+void radio_left(void) {
+    if (has_key & 1) radio_key(0, 0, 0, 16);
+    for (int i = 0; i < 4; i++) if (has_key & 2 << i) radio_key(1, i, 0, ours.rsn[7] == 2 ? 32 : 16);
+    has_key = 0;
+    queue(D_CONFIG + S_JOINED, 1); // 1 is off
+    queue(D_CONFIG + S_BEACONS, 0);
+    tuned = 0;
+}
+
+void radio_send(const uint8_t *frame, uint32_t len, int locked) {
+    Frame *f = &out_frames[frame_n % FRAMES];
+    if (len + 8 > sizeof f->b) return;
+    f->len = len, f->locked = (uint32_t)locked;
+    memcpy(f->b, frame, len);
+    queue(D_FRAME, frame_n++ % FRAMES);
 }
 
 const char *plat_wifi(int again) {
-    if (again) look();
-    return state == BROKEN ? "The Wi-Fi chip does not answer" : state != RUN ? "Starting" : scanning ? "Looking around" : net_count ? "Pick your network" : "No networks found";
+    const char *s = join_state();
+    if (again && !join_busy() && (again == 2 || !tuned)) radio_look(1);
+    return state == BROKEN ? "The Wi-Fi chip does not answer" : scanning && state == RUN && !join_busy() ? "Looking around" : s ? s :
+           state != RUN ? "Starting" : net_count ? "Pick your network" : "No networks found";
 }
 
 int plat_nets(Net *out, int max) {
@@ -496,12 +700,12 @@ int plat_nets(Net *out, int max) {
             while (s->name[c] && (char)s->name[c] == out[k].name[c]) c++;
             if (s->name[c] == (uint8_t)out[k].name[c]) break;
         }
-        if (k == max || (k < n && out[k].signal >= s->signal)) continue;
+        if (k == max || (k < n && out[k].signal >= s->signal && out[k].kind != NET_OTHER)) continue;
         if (k == n) n++;
         for (; k && out[k - 1].signal < s->signal; k--) out[k] = out[k - 1];
         memset(&out[k], 0, sizeof *out);
         memcpy(out[k].name, s->name, 32);
-        out[k].signal = (signed char)s->signal, out[k].open = (char)s->open;
+        out[k].signal = (signed char)s->signal, out[k].kind = (char)s->kind;
     }
     return n;
 }
@@ -515,13 +719,15 @@ const char *wifi_report(int again) {
 #define ADD(s) do { for (const char *q = (s); *q && n < (int)sizeof text - 2; q++) text[n++] = *q; } while (0)
     ADD(names[state]);
     ADD(scanning && state == RUN ? ", scanning\n" : "\n");
-    if (again || state == OFF || state == BROKEN) look();
+    if ((again && !join_busy()) || state == OFF || state == BROKEN) radio_look(1);
+    join_report(text + n);
+    n += (int)strlen(text + n);
     for (int i = 0; i < net_count; i++) {
         int v = nets[i].signal < 0 ? -nets[i].signal : 0, c = nets[i].channel;
         char line[16] = {'-', (char)('0' + v / 100 % 10), (char)('0' + v / 10 % 10), (char)('0' + v % 10), ' ', 'c', 'h', ' ',
                          c > 9 ? '1' : ' ', (char)('0' + c % 10), ' ', ' ', 0};
         ADD(line);
-        ADD(nets[i].open ? "open    " : "locked  ");
+        ADD(nets[i].kind == NET_OPEN ? "open    " : nets[i].kind == NET_LOCKED ? "locked  " : "other   ");
         for (const uint8_t *q = nets[i].name; *q; q++) if (n < (int)sizeof text - 2) text[n++] = *q >= 32 && *q < 127 ? (char)*q : '?';
         ADD(nets[i].name[0] ? "\n" : "(hidden)\n");
     }

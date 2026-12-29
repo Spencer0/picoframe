@@ -13,7 +13,7 @@ starts it. No API key, and no PC.
 
 1. **Claude to the repository.** On the PC, `claude setup-token` signs in and prints a token. In the
    repository on GitHub: Settings, Secrets and variables, Actions, New repository secret. Name
-   `CLAUDE_CODE_OAUTH_TOKEN`, and the token as its value.
+   `CLAUDE_TOKEN`, and the token as its value.
 2. **Workflows may write.** Settings, Actions, General, Workflow permissions: "Read and write".
 3. **The frame to GitHub.** GitHub, your own Settings, Developer settings, Fine-grained tokens, Generate
    new token. Only this repository, with Issues: read and write, Contents: read, and Actions: read and

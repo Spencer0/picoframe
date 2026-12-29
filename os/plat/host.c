@@ -29,6 +29,11 @@ static int link_up;
 static char sent[600];
 const char *plat_other(void) { return 0; }
 void plat_leave(void) {}
+static int smooth, looks, net_count;
+static Net nets[20];
+int plat_smooth(int on) { return 1 + (on < 0 ? smooth : (smooth = on)); }
+const char *plat_wifi(int look) { return looks += look, "Pick your network"; }
+int plat_nets(Net *out, int max) { return memcpy(out, nets, sizeof *nets * (net_count < max ? net_count : max)), net_count; }
 int plat_link(void) { return link_up; }
 int plat_send(const char *line) {
     if (link_up) snprintf(sent, sizeof sent, "%s", line);
@@ -243,6 +248,49 @@ int main(int argc, char **argv) {
     link_up = 0;
     app_draw(now);
     shot(dir, "code_lost");
+
+    // Settings: the switch, the list, picking one, and dragging without picking.
+    app_start(HOME, now);
+    app_draw(now);
+    TAP(1190, 120);
+    app_draw(now);
+    CHECK(app_current() == SETTINGS && looks == 1);
+    net_count = 14;
+    for (int i = 0; i < 14; i++) sprintf(nets[i].name, "Network %d", i + 1), nets[i].signal = -40 - i * 4, nets[i].open = i == 2;
+    CHECK(app_draw(now += 400000) == 1 && app_draw(now += 400000) == 0);
+    TAP(1150, 190);
+    CHECK(smooth == 1 && app_draw(now) == 1);
+    TAP(500, 376 + 68 + 30);
+    app_draw(now);
+    shot(dir, "settings");
+    char picked[33];
+    CHECK(plat_load("network", picked, 33) && !strcmp(picked, "Network 2"));
+    app_touch(DOWN, 500, 700, now), app_touch(MOVE, 500, -900, now), app_touch(UP, 500, -900, now);
+    app_draw(now);
+    shot(dir, "settings_end");
+    static uint32_t was[W * H]; // drawing only the changed strip must match drawing everything
+    for (int i = 0; i < 6; i++) {
+        static const int xs[6] = {500, 500, 1150, 1100, 500, 1150}, ys[6] = {600, 390, 190, 326, 740, 190};
+        for (int k = 0; k < 2; k++) {
+            app_touch(k ? UP : DOWN, xs[i], ys[i], now);
+            CHECK(app_draw(now) == 1 && gfx_bottom - gfx_top < H);
+            memcpy(was, gfx_px, sizeof was);
+            app_redraw(), app_draw(now);
+            CHECK(!memcmp(was, gfx_px, sizeof was));
+        }
+    }
+    strcpy(picked, "Network 2"), plat_save("network", picked, 33);
+    CHECK(plat_load("network", picked, 33) && !strcmp(picked, "Network 2"));
+    TAP(500, 750);
+    CHECK(plat_load("network", picked, 33) && !strcmp(picked, "Network 14"));
+    app_touch(DOWN, 500, 400, now), app_touch(MOVE, 500, 9000, now), app_touch(UP, 500, 9000, now);
+    TAP(1100, 326);
+    CHECK(looks == 3);
+    TAP(1150, 190);
+    CHECK(smooth == 0);
+    net_count = 0; // all gone while looking at the end of the list
+    CHECK(app_draw(now += 400000) == 1);
+    TAP(500, 750);
 
     // Turning the frame: only after half a second, never from lying flat.
     app_start(CLOCK, now);

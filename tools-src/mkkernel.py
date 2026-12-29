@@ -5,6 +5,7 @@
                                            from memory: nothing is written to the frame
   python -I tools-src/mkkernel.py test     run it in the Android SDK's emulator, against
                                            os/kernel/model.c, which plays the frame's chips
+  python -I tools-src/mkkernel.py test 10 11    only these; the numbers are in os/kernel/hw.h
   python -I tools-src/mkkernel.py shot     the frame's screen, to build/shot.png
   python -I tools-src/mkkernel.py log      what our kernel has noted since it started
   python -I tools-src/mkkernel.py touch X Y    press the screen there (1280 x 800)
@@ -37,6 +38,8 @@ LOW = subprocess.BELOW_NORMAL_PRIORITY_CLASS
 def compile_kernel(name, *flags, at):
     if not os.path.exists(os.path.join(ROOT, "build", "touch_fw.bin")):
         subprocess.run([sys.executable, "-I", os.path.join(HERE, "touchfw.py")], check=True)
+    if not os.path.exists(os.path.join(ROOT, "build", "wifi_fw.bin")):
+        subprocess.run([sys.executable, "-I", os.path.join(HERE, "wififw.py")], check=True)
     rt = glob.glob(os.path.join(BIN, "..", "lib", "clang", "*", "lib", "linux", "libclang_rt.builtins-arm-android.a"))[0]
     src = [p for d, e in (("kernel", "S"), ("kernel", "c"), ("core", "c"), ("core", "S")) for p in glob.glob("os/%s/*.%s" % (d, e), root_dir=ROOT)]
     out = os.path.join(OUT, name)
@@ -167,6 +170,8 @@ def pictures(where):
 
 def saved(where):
     """The newest good save on the emulated chip, read without any of the kernel's code."""
+    if not os.path.exists(os.path.join(where, "disk.raw")):
+        return 0, {}, b""
     with open(os.path.join(where, "disk.raw"), "rb") as f:
         disk = f.read()
     best = (0, {})
@@ -203,9 +208,15 @@ def test():
         [("a PC on the USB cable", 9, ["usb: plugged in, high speed", "usb: adb connected", "down 200,350", "got the bridge's key",
                                       "bridge connected", "clock moved by", "the PC asked, going back to our kernel", "MODEL: restart into our kernel",
                                       "done with the kernel it sent"])],
+        [("Wi-Fi", 10, ["wifi: running after", "version 9_9_9 model", "wifi: 3 networks nearby", "-055 ch  1  locked  alone",
+                         "-055 ch  6  locked  first", "-055 ch 11  locked  second", "asked to stop", left])],
+        [("no Wi-Fi chip", 11, ["wifi: no chip answers", "wifi: given up", "asked to stop", left])],
     ]
-    kinds = (0, 1, 2, 3, 5, 6, 7, 8, 9)
-    with ThreadPoolExecutor(4) as pool:
+    only = {int(n) for n in sys.argv[2:]}
+    groups = [g for g in groups if not only or only & {n for _, n, _ in g}]
+    kinds = sorted({n for g in groups for _, n, _ in g})
+    at_once = max(2, min(8, (os.cpu_count() or 4) // 2))
+    with ThreadPoolExecutor(at_once) as pool:
         elfs = dict(zip(kinds, pool.map(lambda n: compile_kernel("test%d.elf" % n, "-DVIRT", "-DTEST=%d" % n, at=0x50000000), kinds)))
 
     def run(group):
@@ -243,7 +254,7 @@ def test():
         return bad, lines
 
     failed = 0
-    with ThreadPoolExecutor(4) as pool:
+    with ThreadPoolExecutor(at_once) as pool:
         for bad, lines in pool.map(run, groups):
             failed += bad
             print("\n".join(lines), flush=True)

@@ -7,6 +7,7 @@ static const struct { int app; const char *name; uint32_t color; } cards[N] = {
     {CLOCK, "Clock", 0x3d5afe}, {WEATHER, "Weather", 0x1f9bd6}, {G2048, "2048", 0xf2a33a},
     {MONITOR, "System", 0x1fa37a}, {CODE, "Code", 0x8a4fd8}, {OTHER, "", 0x5a6478}}; // the last only where there is another system
 static uint64_t sure_until; // the last card asks for a second tap
+enum { GEAR = 100, GX = W - X0 - 84, GY = 82, GS = 84 }; // the settings button, next to the date
 static int pressed = -1, shown_minute, changed = -1; // changed: a card to redraw by itself
 
 static const char *const days[] = {"Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"};
@@ -31,6 +32,7 @@ static int card_y(int i) { return TOP + (i / 3) * (CH + GAP); }
 static int count(void) { return plat_other() ? N : N - 1; }
 
 static int card_at(int x, int y) {
+    if (hits(x, y, GX - 12, GY - 12, GS + 24, GS + 24)) return GEAR;
     for (int i = 0; i < count(); i++)
         if (hits(x, y, card_x(i), card_y(i), CW, CH)) return i;
     return -1;
@@ -49,7 +51,8 @@ static void touch(int type, int x, int y, uint64_t now) {
     if (type == MOVE && at != pressed) pressed = -1;
     if (type == UP) {
         if (pressed >= 0 && at == pressed) {
-            if (cards[at].app != OTHER) app_switch(cards[at].app);
+            if (at == GEAR) app_switch(SETTINGS);
+            else if (cards[at].app != OTHER) app_switch(cards[at].app);
             else if (now < sure_until) plat_leave();
             else sure_until = now + 3000000;
         }
@@ -94,6 +97,14 @@ static void icon(int app, int cx, int cy) {
     }
 }
 
+static void gear(int cx, int cy, int on) {
+    static const signed char tooth[8][2] = {{24, 0}, {17, 17}, {0, 24}, {-17, 17}, {-24, 0}, {-17, -17}, {0, -24}, {17, -17}};
+    gfx_round(cx - GS / 2, cy - GS / 2, GS, GS, GS / 2, 0xffffff, on ? 90 : 38);
+    for (int i = 0; i < 8; i++) gfx_line(cx + tooth[i][0] * 0.6f, cy + tooth[i][1] * 0.6f, cx + tooth[i][0], cy + tooth[i][1], 11, 0xffffff, 255);
+    gfx_round(cx - 19, cy - 19, 38, 38, 19, 0xffffff, 255);
+    gfx_round(cx - 8, cy - 8, 16, 16, 8, 0x3c4a68, 255);
+}
+
 static int draw(uint64_t now, int force) {
     if (sure_until && now >= sure_until) sure_until = 0, changed = N - 1;
     Clock c;
@@ -102,7 +113,8 @@ static int draw(uint64_t now, int force) {
     int only = !force && minute == shown_minute ? changed : -1;
     if (!force && minute == shown_minute && only < 0) return 0;
     changed = -1;
-    if (only >= 0) gfx_clip(card_x(only), card_y(only), card_x(only) + CW, card_y(only) + CH);
+    if (only == GEAR) gfx_clip(GX, GY, GX + GS, GY + GS);
+    else if (only >= 0) gfx_clip(card_x(only), card_y(only), card_x(only) + CW, card_y(only) + CH);
     shown_minute = minute;
     uint32_t a, b;
     sky(minute, &a, &b);
@@ -113,7 +125,8 @@ static int draw(uint64_t now, int force) {
     put_num(p, c.min, 2);
     gfx_text(F_TITLE, X0, 146, LEFT, s, 0xffffff, 255);
     date_text(&c, s);
-    gfx_text(F_DATE, W - X0, 146, RIGHT, s, 0xffffff, 220);
+    gfx_text(F_DATE, GX - 28, 146, RIGHT, s, 0xffffff, 220);
+    gear(GX + GS / 2, GY + GS / 2, pressed == GEAR);
     for (int i = 0; i < count(); i++) {
         if (only >= 0 && i != only) continue;
         int x = card_x(i), y = card_y(i), in = i == pressed ? 8 : 0;

@@ -124,7 +124,7 @@ static uint8_t chip_read(int addr, int i) {
     if (r == 0xf0) return (uint8_t)page_no;
     if (halted || !start_us) return 0;
     if (r >= 0xb0 && r < 0xb4) return TEST == 2 && stopped() ? 0 : 0x5a;
-    if (at < 0 || script[at].x < 0 || TEST >= 8) return 0; // nobody touches it in a test run
+    if (at < 0 || script[at].x < 0 || TEST == 8 || TEST == 9) return 0; // nobody touches it in a test run
     int x = script[at].x * 4 / 5, y = script[at].y * 4 / 5;
     if (r >= 0x84) r = 0x84 + (r - 0x84) % 4;
     return r == 0x80 ? 1 : r == 0x84 ? (uint8_t)y : r == 0x85 ? (uint8_t)(y >> 8) : r == 0x86 ? (uint8_t)x : r == 0x87 ? (uint8_t)(x >> 8 | 0x10) : 0;
@@ -469,6 +469,158 @@ static uint32_t usb_rd(uint32_t a) {
     return usb[a / 4];
 }
 
+// ---- the Wi-Fi chip and its controller: with TEST 10 it works, with 11 nothing answers
+
+extern const uint8_t wifi_fw[];
+enum { SDC = 0x10218000, PIN_ON = 1 << 8, PIN_CALLS = 1 << 17 };
+static uint32_t sdc[0x90 / 4], sd_event, gpio1[2];
+static uint8_t bus_byte[0x220], chip_byte[128], program[48056], post[8][800], heard_w[17000];
+static uint32_t post_len[8], xfer_at, xfer_n, xfer_i;
+static int post_in, post_out, sd_step, sd_write, chip_state, calling, rang, polls;
+static uint64_t powered;
+
+static void post_add(uint32_t id, const void *p, uint32_t n) {
+    uint8_t *b = post[post_in % 8];
+    uint32_t h[7] = {0, 0, 0xffff, 0, id, 28 + n, 0};
+    memset(b, 0, 800);
+    memcpy(b, h, 28);
+    memcpy(b + 28, p, n);
+    post_len[post_in++ % 8] = 28 + n;
+    if (post_in - post_out == 1) calling = rang = 1;
+}
+
+static uint32_t beacon(uint8_t *b, const char *name, int last, int channel) { // as the chip hands over what it hears
+    uint32_t n = strlen(name), h[7] = {0, 0, 0, 38 + n + 3, 0, 68, 0};
+    memset(b, 0, 68 + 38 + n + 3);
+    memcpy(b, h, 28);
+    b[33] = (uint8_t)-55;
+    uint8_t *f = b + 68;
+    f[0] = 0x80, f[21] = (uint8_t)last, f[34] = 0x10, f[37] = (uint8_t)n;
+    memcpy(f + 38, name, n);
+    f[38 + n] = 3, f[39 + n] = 1, f[40 + n] = (uint8_t)channel;
+    return 68 + 38 + n + 3;
+}
+
+static void heard_all(void) { // a whole transfer has arrived
+    if (xfer_at == 0x10000) {
+        NEED(chip_state == 0 && *(uint32_t *)heard_w == 0x5a5a5a5a);
+        for (int i = 0; i < 48056; i++) NEED(program[i] == wifi_fw[i]);
+        chip_state = 2;
+    } else if (chip_state == 0) {
+        NEED(xfer_at + xfer_n <= sizeof program);
+        memcpy(program + xfer_at, heard_w, xfer_n);
+    } else if (chip_state == 2) {
+        static uint32_t have;
+        NEED(chip_byte[18] + chip_byte[19] * 256 == 16716 && xfer_at == have);
+        for (uint32_t i = 0; i < xfer_n; i++) NEED(heard_w[i] == wifi_fw[48056 + xfer_at + i]);
+        if ((have += xfer_n) == 16716) chip_state = 5;
+    } else {
+        uint32_t id = *(uint32_t *)(heard_w + 16), n = *(uint32_t *)(heard_w + 20);
+        static uint32_t have;
+        memcpy(heard_w + 1000 + xfer_at, heard_w, xfer_n);
+        if (xfer_at == 0) have = 0;
+        else id = *(uint32_t *)(heard_w + 1016), n = *(uint32_t *)(heard_w + 1020);
+        if ((have += xfer_n) < n) return;
+        NEED(chip_byte[18] == 0 && chip_byte[17] && have == ((n + 3) & ~3u));
+        if (id == 0) {
+            NEED(n == 554 && heard_w[1000 + 28] == 0x50);
+            post_add(8, "9_9_9\0model", 30);
+            return;
+        }
+        post_add(17, "", 0);
+        if (id != 1) return;
+        NEED(n == 28 + 16 + 150 + 36 + 8 + 16);
+        uint8_t *b = post[post_in % 8]; // one frame that says how long the next message is, then two in one
+        uint32_t next = 64 + 120 + 120;
+        uint32_t one = beacon(b, "alone", 1, 1);
+        *(uint32_t *)(b + 20) |= next << 16;
+        post_len[post_in++ % 8] = one;
+        b = post[post_in % 8];
+        memset(b, 0, 800);
+        uint32_t h[8] = {0x3412ccff, 0, 0, 0, 30, 64, 0, 2};
+        memcpy(b, h, 32);
+        *(uint16_t *)(b + 32) = *(uint16_t *)(b + 34) = 120;
+        beacon(b + 64, "first", 2, 6), beacon(b + 184, "second", 3, 11);
+        post_len[post_in++ % 8] = next;
+        post_add(5, "", 0);
+    }
+}
+
+static int chip_there(void) { return powered && now_us() - powered > 200000 && TEST == 10; }
+
+static uint32_t bus_talk(uint32_t arg) { // one byte
+    int fn = arg >> 28 & 7, out = arg >> 31;
+    uint32_t a = arg >> 9 & 0x1ffff;
+    NEED(sd_step == 4 && fn < 2 && a < (fn ? sizeof chip_byte : sizeof bus_byte));
+    uint8_t *b = fn ? &chip_byte[a] : &bus_byte[a];
+    if (fn) NEED(bus_byte[2] == 2);
+    if (out) *b = (uint8_t)arg;
+    if (!fn && a == 2) bus_byte[3] = bus_byte[2];
+    if (fn && out && a == 32 && arg & 2) calling = 0;
+    if (fn && out && a == 17 && (arg & 255) == 1 && post_in > post_out) {
+        NEED(!calling);
+        if (++post_out < post_in) calling = rang = 1;
+    }
+    if (fn && !out && a == 64) *b = (uint8_t)chip_state;
+    if (fn && !out && a == 35) *b = 0;
+    if (fn && !out && a == 2) *b = (uint8_t)(post_in > post_out ? post_len[post_out % 8] : 0);
+    if (fn && !out && a == 3) *b = (uint8_t)(post_in > post_out ? post_len[post_out % 8] >> 8 : 0);
+    return *b;
+}
+
+static void sdc_wr(uint32_t a, uint32_t v) {
+    NEED(!(cru[0xe4 / 4] >> 11 & 1) && !(cru[0xd8 / 4] >> 13 & 1) && !(cru[0x124 / 4] >> 2 & 1));
+    if (a == 0x200) {
+        NEED(sd_write && xfer_i < xfer_n);
+        memcpy(heard_w + xfer_i, &v, 4);
+        if ((xfer_i += 4) == xfer_n) sd_event |= 8, sd_write = 0, heard_all();
+        return;
+    }
+    NEED(a < 0x90);
+    if (a == 0x44) sd_event &= ~v;
+    else if (a == 0) sdc[0] = v & ~7u;
+    else if (a != 0x2c) sdc[a / 4] = v;
+    else if (v != 0x80202000) {
+        uint32_t arg = sdc[0x28 / 4], n = v & 63, *said = &sdc[0x30 / 4];
+        NEED(v >> 29 == 5 && !sd_event && sdc[4] & 1 && sdc[1] & 1);
+        NEED((grf[0xb8 / 4] & 0xf3f) == 0xa2a && (grf[0xa8 / 4] & 0xc0) == 0x80 && (sdc[2] || sd_step == 4));
+        sd_event = 4;
+        if (n == 0) NEED(v >> 15 & 1), sd_step = 1;
+        else if (!chip_there()) sd_event = 0x104;
+        else if (n == 5) NEED(sd_step >= 1), sd_step = 2, *said = 0x20ff8000u | (arg && ++polls > 3 ? 1u << 31 : 0);
+        else if (n == 3) NEED(sd_step == 2 && polls > 3), sd_step = 3, *said = 0x10000;
+        else if (n == 7) NEED(sd_step == 3 && arg == 0x10000), sd_step = 4, *said = 0x700;
+        else if (n == 52) *said = 0x1000 | bus_talk(arg);
+        else {
+            NEED(n == 53 && sd_step == 4 && bus_byte[0x111] == 2 && (bus_byte[7] & 3) == 2 && sdc[6] == 1);
+            uint32_t count = arg & 511, size = arg >> 27 & 1 ? count * 512 : count ? count : 512;
+            NEED(sdc[0x20 / 4] == size && !(size & 3) && xfer_i == xfer_n && (v >> 10 & 1) == arg >> 31);
+            xfer_at = arg >> 9 & 0x1ffff, xfer_n = size, xfer_i = 0, sd_write = arg >> 31;
+            *said = 0x1000;
+        }
+    }
+}
+
+static uint32_t sdc_rd(uint32_t a) {
+    uint32_t left = sd_write ? 0 : (xfer_n - xfer_i) / 4;
+    if (a == 0x200) {
+        NEED(left);
+        uint32_t v = 0;
+        if (chip_state == 0) memcpy(&v, program + xfer_at + xfer_i, 4);
+        else {
+            const uint8_t *b = post[post_out % 8];
+            NEED(post_in > post_out && xfer_at + xfer_i < 800);
+            memcpy(&v, b + xfer_at + xfer_i, 4);
+            if (xfer_i + 4 == xfer_n && b[22] | b[23] && b[16] == 0) post_out++; // the next follows unasked
+        }
+        if ((xfer_i += 4) == xfer_n) sd_event |= 8;
+        return v;
+    }
+    if (a == 0x44) return sd_event;
+    if (a == 0x48) return (left > 256 ? 256 : left) << 17;
+    return a < 0x90 ? sdc[a / 4] : 0;
+}
+
 // ---- everything else
 
 enum { FRAME_US = 29480 };
@@ -492,7 +644,19 @@ void wr(uint32_t a, uint32_t v) {
     }
     if (a >= I2C && a < I2C + 0x400) return i2c_wr(a - I2C, v);
     if (a >= MMC && a < MMC + 0x400) return mmc_wr(a - MMC, v);
+    if (a >= SDC && a < SDC + 0x400) return sdc_wr(a - SDC, v);
     if (a >> 16 == 0x1018) return usb_wr(a & 0xffff, v);
+    if (a >= GPIO2 + 0x30 && a < GPIO2 + 0x50) { // the pin remembers that it was called
+        if (a == GPIO2 + 0x4c && v & PIN_CALLS) rang = 0;
+        return;
+    }
+    if (a == 0x20080000 || a == 0x20080004) {
+        NEED(!(cru[0xf0 / 4] >> 10 & 1) && !(grf[0xbc / 4] & 3));
+        gpio1[(a & 4) / 4] = v;
+        if (!(gpio1[0] & gpio1[1] & PIN_ON)) powered = 0, sd_step = chip_state = 0;
+        else if (!powered) powered = now_us();
+        return;
+    }
     uint32_t *p = find(a, &masked);
     if (a >= GPIO2 && a < GPIO2 + 0x100) NEED(!(cru[0xf0 / 4] >> 11 & 1));
     if (a == CRU + 0x104) {
@@ -521,15 +685,20 @@ void wr(uint32_t a, uint32_t v) {
 
 uint32_t rd(uint32_t a) {
     uint32_t masked;
+    static int late;
+    if (!late && now_us() > 50000000) late = 1, klog("MODEL line %d: still busy after 50 s, last with %x", __LINE__, a), stop(); // a hang tells where
     if (a >= I2C && a < I2C + 0x400) return i2c_rd(a - I2C);
     if (a >= MMC && a < MMC + 0x400) return mmc_rd(a - MMC);
+    if (a >= SDC && a < SDC + 0x400) return sdc_rd(a - SDC);
     if (a >> 16 == 0x1018) return usb_rd(a & 0xffff);
+    if (a >= GPIO2 + 0x30 && a < GPIO2 + 0x50) return a == GPIO2 + 0x44 && rang ? PIN_CALLS : 0;
+    if (a == 0x20080000 || a == 0x20080004) return gpio1[(a & 4) / 4];
     if (a == WDT + 8) return 0u - (uint32_t)now_us();
     if (a >= WDT && a < WDT + 0x20) return 0;
     if (a == GPIO2 + 0x50) {
         play();
         int ready = at >= 0 && script[at].x >= 0 && now_us() / 1000 % 10 < 2; // one pulse per reading
-        return 1u << 14 | (uint32_t)ready << 19;
+        return 1u << 14 | (uint32_t)ready << 19 | (calling ? PIN_CALLS : 0);
     }
     if (a == VOP + 0x10) return vop[4] | (now_us() / FRAME_US > vop_clear ? 2 : 0) | 4;
     return *find(a, &masked);
@@ -537,7 +706,11 @@ uint32_t rd(uint32_t a) {
 
 void model_start(void) {
     cru[0xec / 4] = cru[0xf0 / 4] = 0xffff; // every clock off, translation on, light off: the worst case
-    cru[0xd8 / 4] = 0xffff;
+    cru[0xd8 / 4] = cru[0xe4 / 4] = 0xffff;
+    sdc[0x6c / 4] = 0x5342270a;
+    static const uint8_t facts[6] = {0x20, 4, 0x96, 0x02, 0x48, 0x53};
+    bus_byte[9 + 1] = 2; // where the facts are: 0x200
+    memcpy(bus_byte + 0x200, facts, 6);
     cru[0] = 0x304b, cru[1] = 0x1441, cru[0x40 / 4] = 0x1111, cru[0x44 / 4] = 0x2300, cru[0x48 / 4] = 0x1113;
     pwm[5] = 0x4d5, pwm[6] = 0x36e, pwm[7] = TEST == 8 ? 0 : 0xb;
     mmc[0] = 0x30, mmc[0x6c / 4] = 0x5342270a, mmc[0x18 / 4] = 0x10000, mmc[0x24 / 4] = 0x280c;

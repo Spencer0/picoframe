@@ -21,9 +21,10 @@ Each step is tried from the spare slot before it counts as done.
 
 The largest gap. The compiler does not need it, but everything that drops the PC does.
 
-- [ ] **Wake the Wi-Fi chip**: power it, talk to it (SDIO), load its firmware
-- [ ] **List the networks nearby.** The step that tells us whether the rest will work
-- [ ] **Join one**: pick it and type the password on the frame, WPA2, stay connected
+- [x] **Wake the Wi-Fi chip**: power it, talk to it (SDIO), load its firmware
+- [x] **List the networks nearby**: 0.6 s to start, 1.4 s to look
+- [x] **Pick one** in Settings, from a list
+- [ ] **Join it**: type the password on the frame, WPA2, stay connected
 - [ ] **Network basics**: get an address, look up names, TCP (lwIP is a candidate)
 - [ ] **Secure connections** (HTTPS): a small TLS library, good random numbers, the right time
 - [ ] **Time and weather with the cable to the PC out.** Internet counts as done here
@@ -59,7 +60,8 @@ Can happen any time after a few days of normal use; nothing above waits for it.
 ## Whenever we feel like it
 
 - [ ] More games, photo slideshow, night mode
-- [ ] Settings screen: brightness, 12/24 hour
+- [x] Settings: a smooth picture without tearing, or the quickest answer to a touch
+- [ ] More settings: brightness, 12/24 hour
 - [ ] Faster 2048 (28 ms a full redraw), drawing on all four cores
 - [ ] Start the right way up at once, not turned a second later
 - [ ] Clear out Frameo's leftover files

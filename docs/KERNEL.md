@@ -29,7 +29,7 @@ watchdog. `kernel` replaces the spare copy of the working OS; `install` puts it 
 | Storage | saves scores and settings. Saving, and loading after a restart, seen in the frame's log; not yet tried by pulling the plug |
 | Clock | the last time saved, or when the image was built if later. Loses the time spent switched off |
 | USB | the PC sees an adb device named `picoframe`. Weather and the time through the bridge seen on the frame. Code works too: Claude on the PC can rebuild this system from the frame, see AGENT.md |
-| Wi-Fi | none. The chip is a Rockchip RK915: needs the maker's firmware, an SDIO driver, WPA and TCP/IP |
+| Wi-Fi | the chip starts and lists the networks nearby. Joining one is not written yet |
 | Processor speed | 1008 MHz as in Linux, up from U-Boot's 600. 889 pictures in 33 s on the frame, all identical |
 | Other three cores | not used |
 
@@ -37,17 +37,27 @@ The emulator proves our logic, not the maker's hardware. `os/kernel/model.c` is 
 the same reading of the maker's code as the drivers, so a misreading would pass in both.
 Its speeds mean nothing for the frame.
 
-## Wi-Fi: what we know
+## Wi-Fi
 
-- The chip is a Rockchip RK915 on SDIO. The backup's `/etc/firmware` has the maker's driver
-  (`rk915.ko`, GPL, 108 KB of code, debug info left in) and its firmware (`rk915_fw.bin`, `rk915_patch.bin`).
-- The driver's source is public: [stolen/rk915](https://github.com/stolen/rk915), GPL-2.0, with the maker's
-  original patch and the chip's datasheet in `docs/`. That port to newer Linux says it
-  loses its connection soon after joining, so check it against the maker's original.
-- The driver leans on Linux's mac80211. So the chip does the radio work, and scanning, joining, WPA2 and
-  everything above are ours to write.
-- Code taken from that driver is GPL-2.0, and would make the kernel it is linked into GPL-2.0 too.
-- The firmware is the maker's: take it from the frame's backup at build time, keep it out of git.
+`os/kernel/wifi.c` runs the chip, a Rockchip RK915. It stays off until asked:
+
+```powershell
+adb -s picoframe shell wifi         # the first time starts it; then what it is doing, and the networks it saw
+adb -s picoframe shell wifi scan    # look again; ask with `wifi` two seconds later
+```
+
+- **Wiring**, from the maker's hardware description: SD controller at 0x10218000 (the same kind as storage), clocks
+  CRU+0xd8 bit 13 and CRU+0xe4 bit 11, reset CRU+0x124 bit 2, speed CRU+0x74. Pins GPIO0 A3 and GPIO1 A0, A1, A2,
+  A4, A5. GPIO1 B0 switches its power, GPIO2 C1 goes high when it has something for us. We run the bus at 12 MHz; Linux at 50.
+- **Its program** is the maker's: `tools-src/wififw.py` takes it from the backup into `build/wifi_fw.bin`. Keep it out of git.
+- **Measured on the frame:** running 0.6 s after switching on, a scan of 13 channels in 1.4 s. 8 scans of 8 worked, and
+  it starts again after a restart with the chip on. A step takes 0.3 ms at most, and once 15 ms while starting.
+- **Source of the protocol:** [stolen/rk915](https://github.com/stolen/rk915), a port of the maker's Linux driver, GPL-2.0.
+  `wifi.c` follows it closely, so it is GPL-2.0 too, and so is a kernel built with it.
+- **Under Linux** the maker's `rk915.ko` works with this same chip: `insmod /system/lib/modules/rk915.ko`, then
+  `ifconfig wlan0 up`. Useful to compare with.
+- **To do:** joining (the chip leaves that to us: authentication, WPA2, keys), then an address, TCP and TLS. The address
+  the chip uses in the air (`mac` in `wifi.c`) is made up and the same for every frame running this.
 
 ## USB
 
@@ -88,6 +98,7 @@ is blank in our backup. The Linux version keeps its own saves elsewhere; the two
   directly instead. Its positions are the screen's divided by 1.25, the same way round.
 - An answer to a touch is drawn straight into the picture on show, without waiting for the
   next of the panel's 34 frames a second. Animations do wait, so they do not tear.
+  **Smooth picture** in Settings makes touches wait too: no tearing, up to 30 ms later.
 - **Measured on the frame:** presses are answered in 3 to 6 ms, counted from when the touch chip
   reports. Two answers that redrew the whole screen took 28 ms.
 - Only the pressed card or button is redrawn (`gfx_clip`).

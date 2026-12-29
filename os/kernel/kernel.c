@@ -171,7 +171,19 @@ static uint32_t seconds(void) {
     return started_at + (uint32_t)(now_us() / 1000000);
 }
 
+static int smooth;
+
+int plat_smooth(int on) {
+    if (on >= 0 && on != smooth) {
+        smooth = on;
+        klog("smooth picture %s", on ? "on" : "off");
+        plat_save("smooth", &smooth, sizeof smooth);
+    }
+    return 1 + smooth;
+}
+
 void store_ready(void) {
+    if (plat_load("smooth", &smooth, sizeof smooth)) smooth = smooth == 1;
     uint32_t t;
     if (plat_load("time", &t, sizeof t) && t > seconds()) started_at += t - seconds(), app_redraw();
     time_kept = seconds();
@@ -310,6 +322,7 @@ static void leave(const char *why) {
     dsb();
     store_end();
     usb_end();
+    wifi_end();
     if (leave_to == TO_LOADED) {
         wait_us(20000); // for the PC to see that we are gone
         watchdog_kick();
@@ -326,6 +339,7 @@ static void poll(void) {
     touch_poll();
     store_poll();
     usb_poll();
+    wifi_poll();
     keep_time();
     if (tap_up && now_us() >= tap_up) tap_up = 0, on_touch(UP, tap_x, tap_y, now_us());
     if (leave_at && now_us() >= leave_at) leave("the PC asked");
@@ -354,11 +368,11 @@ static void poll(void) {
     }
 }
 
-// Waits for the panel to begin a new frame. Returns early when a touch needs an answer.
-static void wait_frame(void) {
+// Waits for the panel to begin a new frame. Unless steady, returns early when a touch needs an answer.
+static void wait_frame(int steady) {
     uint64_t t0 = now_us();
     frame_signal(1);
-    while (!frame_signal(0) && !urgent) {
+    while (!frame_signal(0) && (steady || !urgent)) {
         if (now_us() - t0 > 60000) {
             late++;
             break;
@@ -406,6 +420,9 @@ static __attribute__((noreturn)) void run(void) {
     app_start(STAY[0] == 0x59415453 && STAY[1] < APPS ? (int)STAY[1] : HOME, now_us());
     STAY[0] = 0;
     int stressed = 0;
+#if TEST >= 10
+    wifi_report(0);
+#endif
     for (int first = 1;;) {
         TEST_CRASH
         watchdog_kick();
@@ -413,19 +430,20 @@ static __attribute__((noreturn)) void run(void) {
         if (test_us && !stressed && now_us() > 3000000) stressed = 1, bus_scan(), stress();
         if (log_shown) {
             urgent = 0;
-            wait_frame();
+            wait_frame(0);
             continue;
         }
-        // An answer to a touch goes straight into the picture on show. Anything else
+        // An answer to a touch goes straight into the picture on show, unless Settings
+        // asks for a smooth picture: quicker, but the panel may show half of it. Anything else
         // starts with a new frame, and then stays ahead of the panel's own scan.
         int answer = urgent;
         urgent = 0;
         uint64_t t = now_us();
         int drew = app_draw(t);
         uint32_t took = (uint32_t)(now_us() - t);
-        if (!drew) wait_frame();
+        if (!drew) wait_frame(0);
         else {
-            if (!answer && !first) wait_frame();
+            if ((!answer || smooth) && !first) wait_frame(smooth);
             if (log_shown) continue;
             t = now_us();
             gfx_copy(live, flipped);

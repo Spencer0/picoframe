@@ -17,7 +17,7 @@ void klog(const char *f, ...); // %s, %d, %u, %x (always 8 digits), %c
 
 // The emulator can be built to misbehave: 1 no touch chip, 2 it stops once, 3 a crash,
 // 5 no storage chip, 6 someone else's data in our area, 7 the power goes during a save,
-// 8 the PC asked for a test run, 9 a PC on the USB cable.
+// 8 the PC asked for a test run, 9 a PC on the USB cable, 10 Wi-Fi, 11 Wi-Fi without its chip.
 #ifndef TEST
 #define TEST 0
 #endif
@@ -62,6 +62,11 @@ void store_ready(void);  // in kernel.c: the saves have been read
 void store_test(uint32_t seconds); // in kernel.c: go back to Linux after this long without a touch
 void store_saving(void); // in kernel.c: they are about to be written
 int log_length(void);
+
+// wifi.c: the Wi-Fi chip. Off until someone asks for the report.
+void wifi_poll(void);
+void wifi_end(void);
+const char *wifi_report(int again);
 
 // usb.c: the cable to the PC, and plat_link and plat_send
 void usb_poll(void); // call as often as possible

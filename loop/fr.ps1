@@ -62,7 +62,7 @@ if ($Do -like 'logo*') {
 
 function Wait-Linux { # 1 once the frame is back in the working OS
     $t = Get-Date
-    do { Start-Sleep 1; $up = @(& $adb devices | Select-Object -Skip 1) -match '^(?!picoframe)\S+\s+(device|recovery)' } until ($up -or ((Get-Date) - $t).TotalSeconds -gt 120)
+    do { Start-Sleep 1; $up = @(& $adb devices | Select-Object -Skip 1) -match '^(?!picoframe|emulator-)\S+\s+(device|recovery)' } until ($up -or ((Get-Date) - $t).TotalSeconds -gt 120)
     if (-not $up) { 'The frame did not come back.'; exit 1 }
     'Back in Linux after {0:N0}s.' -f ((Get-Date) - $t).TotalSeconds
 }
@@ -70,6 +70,8 @@ if (@(& $adb devices) -match '^picoframe\s+device') { # our kernel is running: e
     & $adb -s picoframe shell linux
     Wait-Linux
 }
+# Always the frame, also while an emulator runs.
+$env:ANDROID_SERIAL = @(& $adb devices | Select-Object -Skip 1) -match '^(?!picoframe|emulator-)\S+\s+(device|recovery)' -replace '\s.*' | Select-Object -First 1
 if ("$(& $adb get-state)".Trim() -notin 'device', 'recovery') { 'Frame is not connected.'; exit 1 }
 function Show-KernelLog {
     # Our kernel leaves it in its storage area when it restarts: see os/kernel/store.c.

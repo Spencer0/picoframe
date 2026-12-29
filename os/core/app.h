@@ -10,8 +10,8 @@ typedef struct {
     int (*draw)(uint64_t now, int force); // 1 if it changed the picture
 } App;
 
-extern const App home_app, clock_app, g2048_app, weather_app, monitor_app, code_app;
-enum { HOME, CLOCK, G2048, WEATHER, MONITOR, CODE, APPS };
+extern const App home_app, clock_app, g2048_app, weather_app, monitor_app, code_app, settings_app;
+enum { HOME, CLOCK, G2048, WEATHER, MONITOR, CODE, SETTINGS, APPS };
 extern const char *const app_names[APPS]; // for the command line
 
 void app_start(int which, uint64_t now);

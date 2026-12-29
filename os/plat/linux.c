@@ -154,6 +154,9 @@ static void net_close(void) {
 
 const char *plat_other(void) { return 0; }
 void plat_leave(void) {}
+int plat_smooth(int on) { (void)on; return 0; }
+const char *plat_wifi(int look) { (void)look; return 0; }
+int plat_nets(Net *out, int max) { (void)out, (void)max; return 0; }
 int plat_link(void) { return linked; }
 
 int plat_send(const char *line) {

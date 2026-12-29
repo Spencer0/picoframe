@@ -232,6 +232,10 @@ def test():
         [("Wi-Fi", 10, ["wifi: connected", "net: address 10.0.0.77, router 10.0.0.1", "MODEL: our router told where it is", "new key for the group", "MODEL: our router got its answer",
                          "sent away, reason 7", "no longer hears us", "wifi: running after", "version 9_9_9 model", "wifi: 3 networks nearby", "-055 ch  1  locked  alone",
                          "-055 ch  6  locked  first", "-055 ch 11  locked  second", "asked to stop", left])],
+        [("keeping a fetched system", 13, ["came from the internet", "this system is kept in place 0", left]),
+         ("starting it after a power cycle", 13, ["came from the storage", "this system is kept in place 0", left]),
+         ("the kept one is damaged", 13, ["came from the internet", "this system is kept in place 1", left]),
+         ("the kept one never lasts", 13, ["came from the internet", "this system is kept in place 0", left])],
         [("no Wi-Fi chip", 11, ["wifi: no chip answers", "wifi: given up", "asked to stop", left])],
     ]
     only = {int(n) for n in sys.argv[2:]}
@@ -247,12 +251,16 @@ def test():
         shutil.rmtree(where, ignore_errors=True)  # only this script writes there
         os.makedirs(where)
         for i, (what, n, want) in enumerate(group):
+            if n == 13 and i >= 2:  # what went wrong with the one that is kept
+                with open(os.path.join(where, "disk.raw"), "r+b") as f:
+                    f.seek(4096 * 512 + (100 * 512 if i == 2 else (16384 + 1) * 512))
+                    f.write(b"spoiled" if i == 2 else b"FROS\3\0\0\0")
             log = emulate(elfs[n], where, 90)
             with open(os.path.join(where, "log%d.txt" % (i + 1)), "w") as f:
                 f.write(log)
             missing = [w for w in want if w not in log]
             missing += [s for s in log.split("\n") if "MODEL line" in s or ("FAULT" in s and n != 3)][:1]
-            if "came from " + ("6000" if n == 9 else "4001") not in log:
+            if "came from " + ("6000" if n in (9, 13) else "4001") not in log:
                 missing.append("moving itself into place")
             seq, items, kept = saved(where)
             if n == 0:
@@ -278,6 +286,16 @@ def test():
                     missing.append("connecting twice")
             if n == 9 and "clock moved" in log:
                 missing.append("handing the time to the new kernel")
+            if n == 13:
+                with open(os.path.join(where, "disk.raw"), "rb") as f:
+                    d = f.read()[4096 * 512:]
+                facts = [struct.unpack("<8s5I", d[p:p + 28]) + struct.unpack("<8sI", d[p + 512:p + 524])[1:] for p in (0, 16384 * 512)]
+                want_seq = [(1, 0), (1, 0), (1, 2), (3, 2)][i]
+                if tuple(f[1] if f[0] == b"FROSKEEP" else 0 for f in facts) != want_seq:
+                    missing.append("the right systems on the chip, found %s" % facts)
+                p = (0, 0, 1, 0)[i] * 16384 * 512
+                if zlib.crc32(d[p + 4096:p + 4096 + facts[p > 0][2]]) != facts[p > 0][3] or any(d[p + 512:p + 1024]):
+                    missing.append("a whole system on the chip")
             if n == 6 and seq:
                 missing.append("leaving other data alone")
             before = seq, items

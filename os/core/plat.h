@@ -16,8 +16,6 @@ void plat_stats(Stats *s); // CPU figures cover the time since the last call
 int plat_link(void);       // 1 while the PC bridge is connected
 int plat_send(const char *line); // one line to the bridge, without the newline
 void plat_clock(Clock *c);
-const char *plat_other(void); // another system the frame can restart into, or 0
-void plat_leave(void);        // do that
 
 // Settings. The first two return 0 on a system that cannot do it.
 enum { NET_LOCKED, NET_OPEN, NET_OTHER }; // needs a password, needs none, or a kind we cannot join
@@ -40,6 +38,7 @@ uint32_t plat_utc(void);                        // seconds since 1970 in Greenwi
 void plat_random(void *out, int n);             // nobody can guess these
 
 const char *plat_run(const void *system, int n); // start this version of ourselves. Returns only if it cannot: why
+const char *plat_kept(void);                     // whether this version is still there after a restart, in words
 
 void plat_log(const char *s);
 int plat_load(const char *name, void *buf, int len); // 1 if exactly len bytes were read

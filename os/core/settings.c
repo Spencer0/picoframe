@@ -1,10 +1,12 @@
-// Settings: how touches reach the screen, and joining a Wi-Fi network.
+// Settings: how touches reach the screen, joining a Wi-Fi network, and which apps are on the home screen.
 #include "app.h"
 #include "gfx.h"
 #include "plat.h"
 
 enum { MAX = 32, ROW_H = 68, LIST_Y = 376, LIST_H = H - LIST_Y - 28, SW_X = 1090, SW_Y = 166, LOOK_X = 980, LOOK_Y = 294 };
-enum { NOTHING = -1, SWITCH = -2, LOOK = -3 };
+enum { NOTHING = -1, SWITCH = -2, LOOK = -3, TAB_WIFI = -4, TAB_APPS = -5, CARD = 1000 }; // CARD + i: the switch of an app
+enum { TAB_X = 740, TAB_Y = 28, TAB_W = 250, TAB_H = 76, APP_Y = 140, APP_W = 590, APP_H = 84, APP_STEP = 96 };
+static int apps_page;
 static Net nets[MAX];
 static int count, scroll, held = NOTHING, drag_y, drag_scroll, moved;
 static int top = H, bottom; // the strip to draw again: a whole screen takes 36 ms, a row 5
@@ -61,7 +63,9 @@ static void redo(int from, int to) {
 
 static void redo_at(int what) {
     int y = LIST_Y + what * ROW_H - scroll;
-    if (what == SWITCH) redo(136, 252);
+    if (what == TAB_WIFI || what == TAB_APPS) redo(0, H);
+    else if (what >= CARD) redo(APP_Y + (what - CARD) / 2 * APP_STEP, APP_Y + (what - CARD) / 2 * APP_STEP + APP_H);
+    else if (what == SWITCH) redo(136, 252);
     else if (what == LOOK) redo(290, 362);
     else if (what >= 0) redo(y < LIST_Y ? LIST_Y : y, y + ROW_H);
 }
@@ -70,7 +74,7 @@ static void open(uint64_t now) {
     stop_asking();
     forget_until = 0;
     held = NOTHING;
-    scroll = moved = 0;
+    scroll = moved = apps_page = 0;
     state = plat_wifi(1);
     look_at = now + 300000;
 }
@@ -78,6 +82,13 @@ static void open(uint64_t now) {
 static int most(void) { return count * ROW_H > LIST_H ? count * ROW_H - LIST_H : 0; }
 
 static int at(int x, int y) {
+    if (hits(x, y, TAB_X, 0, 2 * TAB_W, 130)) return x < TAB_X + TAB_W ? TAB_WIFI : TAB_APPS;
+    if (apps_page) {
+        const char *name;
+        uint32_t color;
+        int k = (y - APP_Y) / APP_STEP * 2 + (x >= W / 2);
+        return y >= APP_Y && (y - APP_Y) % APP_STEP < APP_H && home_card(k, &name, &color) >= 0 ? CARD + k : NOTHING;
+    }
     if (plat_smooth(-1) && hits(x, y, 40, 136, 1200, 116)) return SWITCH;
     if (state && hits(x, y, LOOK_X - 10, LOOK_Y - 10, 270, 84)) return LOOK;
     int i = (y - LIST_Y + scroll) / ROW_H;
@@ -96,7 +107,7 @@ static void touch(int type, int x, int y, uint64_t now) {
         return;
     }
     if (type == DOWN) held = at(x, y), drag_y = y, drag_scroll = scroll, moved = 0, redo_at(held);
-    if (type == MOVE && drag_y >= LIST_Y && (moved || y - drag_y > 16 || drag_y - y > 16)) {
+    if (type == MOVE && !apps_page && drag_y >= LIST_Y && (moved || y - drag_y > 16 || drag_y - y > 16)) {
         moved = 1, held = NOTHING;
         scroll = drag_scroll + drag_y - y;
         if (scroll > most()) scroll = most();
@@ -105,7 +116,13 @@ static void touch(int type, int x, int y, uint64_t now) {
     }
     if (type != UP) return;
     if (held != NOTHING && held == at(x, y)) {
-        if (held == SWITCH) plat_smooth(plat_smooth(-1) == 1);
+        if (held == TAB_WIFI || held == TAB_APPS) apps_page = held == TAB_APPS;
+        else if (held >= CARD) {
+            const char *name;
+            uint32_t color;
+            int app = home_card(held - CARD, &name, &color);
+            if (app != CODE) app_set(app, !app_on(app)); // that one brings the updates
+        } else if (held == SWITCH) plat_smooth(plat_smooth(-1) == 1);
         else if (held == LOOK) state = plat_wifi(2), look_at = now + 300000;
         else if (same(nets[held].name, mine) && joined) {
             if (now >= forget_until) forget_until = now + 3000000;
@@ -149,10 +166,43 @@ static int draw_asking(uint64_t now, int force) {
     return 1;
 }
 
+static void toggle(int x, int y, int on) {
+    gfx_round(x, y, 116, 60, 30, on ? 0x3ddc97 : 0x5a6478, 255);
+    gfx_round(x + (on ? 60 : 4), y + 4, 52, 52, 26, 0xffffff, 255);
+}
+
+static void draw_top(void) {
+    draw_home_button(255, 0);
+    gfx_text(F_DATE, 150, 88, LEFT, "Settings", 0xffffff, 255);
+    gfx_round(TAB_X, TAB_Y, 2 * TAB_W, TAB_H, 24, 0xffffff, 24);
+    for (int i = 0; i < 2; i++) {
+        int on = i == apps_page;
+        if (on || held == TAB_WIFI - i) gfx_round(TAB_X + i * TAB_W, TAB_Y, TAB_W, TAB_H, 24, on ? 0x3d5afe : 0xffffff, on ? 255 : 60);
+        gfx_text(F_UI, TAB_X + i * TAB_W + TAB_W / 2, TAB_Y + 50, CENTER, i ? "Apps" : "Wi-Fi", 0xffffff, 255);
+    }
+}
+
+static void draw_apps(void) {
+    const char *name;
+    uint32_t color;
+    for (int i = 0, app; (app = home_card(i, &name, &color)) >= 0; i++) {
+        int x = 40 + i % 2 * (APP_W + 20), y = APP_Y + i / 2 * APP_STEP, on = app_on(app);
+        gfx_round(x, y, APP_W, APP_H, 24, 0xffffff, held == CARD + i && app != CODE ? 40 : 20);
+        gfx_round(x + 20, y + 20, 44, 44, 14, color, on ? 255 : 90);
+        gfx_text(F_UI, x + 90, y + 53, LEFT, name, 0xffffff, on ? 255 : 130);
+        if (app == CODE) gfx_text(F_UI, x + APP_W - 22, y + 53, RIGHT, "Always on", 0xb9bfe0, 255);
+        else toggle(x + APP_W - 136, y + 12, on);
+    }
+    gfx_text(F_UI, 50, 730, LEFT, "Off takes an app from the home screen. Updates do not bring it back.", 0xb9bfe0, 255);
+    gfx_text(F_UI, 50, 772, LEFT, plat_kept(), 0xb9bfe0, 255);
+}
+
 static int draw(uint64_t now, int force) {
     if (asking[0]) return draw_asking(now, force);
     if (forget_until && now >= forget_until) forget_until = 0, redo(LIST_Y, H);
-    if (now >= look_at && held == NOTHING && !moved) { // the list holds still under a finger
+    static const char *said;
+    if (apps_page && said != plat_kept()) said = plat_kept(), redo(740, H);
+    if (now >= look_at && !apps_page && held == NOTHING && !moved) { // the list holds still under a finger
         static Net fresh[MAX];
         look_at = now + 300000;
         __builtin_memset(fresh, 0, sizeof fresh);
@@ -172,6 +222,7 @@ static int draw(uint64_t now, int force) {
     if (!force) gfx_clip(0, top, W, bottom > H ? H : bottom);
     top = H, bottom = 0;
     gfx_gradient(0x161c2a, 0x0c1018);
+    if (apps_page) return draw_top(), draw_apps(), 1;
     if (count) for (int i = scroll / ROW_H; i < count && i * ROW_H - scroll < LIST_H; i++) {
         int y = LIST_Y + i * ROW_H - scroll, ours = same(nets[i].name, mine), kind = nets[i].kind;
         if (y + ROW_H <= gfx_top || y >= gfx_bottom) continue;
@@ -189,18 +240,13 @@ static int draw(uint64_t now, int force) {
         gfx_gradient(0x161c2a, 0x0c1018);
         gfx_clip(gfx_left, gfx_top, gfx_right, end);
     }
-    draw_home_button(255, 0);
-    gfx_text(F_DATE, 150, 88, LEFT, "Settings", 0xffffff, 255);
-
+    draw_top();
     int smooth = plat_smooth(-1);
     gfx_round(40, 136, 1200, 116, 28, 0xffffff, held == SWITCH ? 40 : 20);
     gfx_text(F_UI, 74, 184, LEFT, "Smooth picture", 0xffffff, smooth ? 255 : 120);
     // The line in os/kernel/kernel.c that this switch changes.
     gfx_text(F_MONO, 74, 228, LEFT, smooth ? "if ((!answer || smooth) && !first) wait_frame(smooth);" : "Not on this system", 0xb9bfe0, 255);
-    if (smooth) {
-        gfx_round(SW_X, SW_Y, 116, 60, 30, smooth == 2 ? 0x3ddc97 : 0x5a6478, 255);
-        gfx_round(SW_X + (smooth == 2 ? 60 : 4), SW_Y + 4, 52, 52, 26, 0xffffff, 255);
-    }
+    if (smooth) toggle(SW_X, SW_Y, smooth == 2);
     gfx_text(F_DATE, 50, 344, LEFT, "Wi-Fi", 0xffffff, 255);
     gfx_text(F_UI, 220, 342, LEFT, state ? state : "Not on this system", 0xb9bfe0, 255);
     if (state) {

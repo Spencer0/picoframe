@@ -9,7 +9,7 @@
 #include "../core/plat.h"
 
 static Clock fake = {2026, 11, 28, 1, 14, 8, 37, 900};
-static struct { char name[16]; char data[512]; int len; } files[8];
+static struct { char name[16]; char data[512]; int len; } files[16];
 static int fails, checks;
 void check(int ok, int line, const char *what) {
     checks++;
@@ -21,7 +21,7 @@ void test_hub(const char *dir, uint64_t now);
 void plat_clock(Clock *c) { *c = fake; }
 void plat_log(const char *s) { puts(s); }
 int plat_load(const char *name, void *buf, int len) {
-    for (int i = 0; i < 8; i++)
+    for (int i = 0; i < 16; i++)
         if (!strcmp(files[i].name, name) && files[i].len == len) return memcpy(buf, files[i].data, len), 1;
     return 0;
 }
@@ -39,8 +39,7 @@ void plat_random(void *out, int n) { while (n--) ((char *)out)[n] = (char)rand()
 
 static int link_up;
 static char sent[600];
-const char *plat_other(void) { return 0; }
-void plat_leave(void) {}
+const char *plat_kept(void) { return "This version is stored."; }
 static int smooth, looks, net_count;
 static Net nets[20];
 int plat_smooth(int on) { return 1 + (on < 0 ? smooth : (smooth = on)); }
@@ -411,6 +410,44 @@ int main(int argc, char **argv) {
     net_count = 0; // all gone while looking at the end of the list
     CHECK(app_draw(now += 400000) == 1);
     TAP(500, 750);
+
+    // Settings, Apps: off takes the card away, by name, and on brings it back.
+    TAP(1130, 66);
+    CHECK(app_draw(now) == 1);
+    shot(dir, "settings_apps");
+    TAP(500, 180); // Web
+    ALL_PARTS;
+    TAP(1100, 180); // Clock
+    CHECK(app_draw(now) == 1);
+    memcpy(was, gfx_px, sizeof was);
+    app_redraw(), app_draw(now);
+    CHECK(!memcmp(was, gfx_px, sizeof was));
+    shot(dir, "settings_apps_off");
+    CHECK(!app_on(WEB) && !app_on(CLOCK) && app_on(WEATHER) && app_on(CODE));
+    char kept[192];
+    CHECK(plat_load("apps off", kept, sizeof kept) && !strcmp(kept, "web") && !strcmp(kept + 12, "clock"));
+    app_start(HOME, now);
+    app_draw(now);
+    shot(dir, "home_fewer");
+    TAP(182, 350);
+    app_draw(now);
+    CHECK(app_current() == WEATHER); // the first card now
+    app_start(SETTINGS, now);
+    app_draw(now);
+    TAP(1130, 66);
+    app_draw(now);
+    for (int i = 0, a; i < 16; i++) { // Code has no switch: without it there are no updates
+        const char *name;
+        uint32_t color;
+        if ((a = home_card(i, &name, &color)) < 0) break;
+        TAP(i % 2 ? 1100 : 500, 180 + i / 2 * 96);
+        CHECK(app_on(a) == (a == WEB || a == CLOCK || a == CODE));
+        TAP(i % 2 ? 1100 : 500, 180 + i / 2 * 96);
+        TAP(i % 2 ? 1100 : 500, 180 + i / 2 * 96);
+        if (a != CODE) app_set(a, 1);
+        CHECK(app_on(a));
+    }
+    app_draw(now);
 
     // Turning the frame: only after half a second, never from lying flat.
     app_start(CLOCK, now);

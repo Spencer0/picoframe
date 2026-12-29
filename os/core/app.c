@@ -1,10 +1,36 @@
 #include "app.h"
 #include "gfx.h"
 #include "hub.h"
+#include "plat.h"
 
 static const App *const apps[] = {&home_app, &clock_app, &g2048_app, &weather_app, &monitor_app, &code_app, &settings_app, &web_app, &snake_app};
 const char *const app_names[APPS] = {"home", "clock", "2048", "weather", "monitor", "code", "settings", "web", "snake"};
 static int cur, next = -1, force, corner, home_down;
+
+// Apps switched off in Settings, by name: a new version may number them differently, or not have one.
+enum { OFF_MAX = 16, NAME = 12 };
+static char off[OFF_MAX][NAME];
+static int off_read;
+
+static int off_at(const char *name) { // its place, or the first free one if name is ""
+    if (!off_read) off_read = 1, plat_load("apps off", off, sizeof off);
+    for (int i = 0; i < OFF_MAX; i++) {
+        int k = 0;
+        while (k < NAME - 1 && name[k] && off[i][k] == name[k]) k++;
+        if (!name[k] && !off[i][k]) return i;
+    }
+    return -1;
+}
+
+int app_on(int which) { return off_at(app_names[which]) < 0; }
+
+void app_set(int which, int on) {
+    int i = off_at(app_names[which]);
+    if (on == (i < 0) || (!on && (i = off_at("")) < 0)) return;
+    for (int k = 0; k < NAME; k++) off[i][k] = 0;
+    for (int k = 0; !on && k < NAME - 1 && app_names[which][k]; k++) off[i][k] = app_names[which][k];
+    plat_save("apps off", off, sizeof off);
+}
 
 int hits(int x, int y, int rx, int ry, int rw, int rh) { return x >= rx && x < rx + rw && y >= ry && y < ry + rh; }
 

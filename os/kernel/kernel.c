@@ -323,14 +323,26 @@ static void show_log(const char *foot) {
     dsb();
 }
 
-#define STAY ((volatile uint32_t *)(LOG_AT + LOG_SIZE)) // tells the next kernel which app was open
+#define STAY ((volatile uint32_t *)(LOG_AT + LOG_SIZE)) // tells the next kernel which app was open,
+enum { STARTED_AS = 0x4b494e00 };                         // and from the third on how it was started
+static int load_kind;
+static uint32_t load_crc;
 static uint64_t leave_at, tap_up;
 static int leave_to, tap_x, tap_y;
 
 void leave_soon(int where) { leave_at = now_us() + (where == TO_LOADED ? 50000 : 200000), leave_to = where; }
-const char *plat_other(void) { return "Linux"; }
-void plat_leave(void) { leave_soon(TO_LINUX); }
 __attribute__((noreturn)) void jump_to(uint32_t at, uint32_t description); // in start.S
+
+static __attribute__((noreturn)) void start_loaded(int how, int place) {
+    STAY[2] = STARTED_AS | (uint32_t)how, STAY[3] = (uint32_t)place, STAY[4] = load_crc;
+    watchdog_kick();
+    jump_to(LOAD_AT, description);
+}
+
+void run_kept(int place) {
+    ((uint32_t *)LOAD_AT)[13] = seconds() + 1;
+    start_loaded(RUN_KEPT, place);
+}
 
 void tap(int x, int y) {
     x = x < 0 ? 0 : x >= W ? W - 1 : x, y = y < 0 ? 0 : y >= H ? H - 1 : y;
@@ -351,9 +363,8 @@ static void leave(const char *why) {
     wifi_end();
     if (leave_to == TO_LOADED) {
         wait_us(20000); // for the PC to see that we are gone
-        watchdog_kick();
         STAY[1] = (uint32_t)app_current(), STAY[0] = 0x59415453;
-        jump_to(LOAD_AT, description);
+        start_loaded(load_kind, 0);
     }
     wait_us(700000);
     restart(leave_to);
@@ -377,6 +388,8 @@ const char *plat_run(const void *system, int n) {
         if (k == h[i + 1]) memcpy(to, _start + mine[i], h[i + 1]);
     }
     h[TIME] = seconds() + 1;
+    load_kind = system == h ? RUN_TRIAL : RUN_NEW; // the PC puts it there itself
+    load_crc = crc32(h, h[SIZE]);
     klog("a new system, %u bytes", n);
     leave_soon(TO_LOADED);
     return 0;
@@ -489,6 +502,15 @@ static void stress(void) {
 
 static __attribute__((noreturn)) void run(void) {
     uint32_t pictures = 0, draw_us = 0, draw_max = 0, copy_us = 0;
+    int how = (STAY[2] & 0xffffff00) == STARTED_AS ? (int)(STAY[2] & 3) : RUN_SLOT;
+    static const char *const ways[4] = {"startup slot", "PC", "internet", "storage"};
+    klog("this system came from the %s", ways[how]);
+    kept_begin(how, (int)STAY[3], STAY[4]);
+    STAY[2] = 0;
+    if (how == RUN_SLOT) {
+        store_open();
+        if (!test_us) kept_start(*(volatile const uint32_t *)&build_time);
+    }
     uint64_t report = now_us() + 10000000;
     app_start(STAY[0] == 0x59415453 && STAY[1] < APPS ? (int)STAY[1] : HOME, now_us());
     STAY[0] = 0;
@@ -501,6 +523,12 @@ static __attribute__((noreturn)) void run(void) {
         TEST_CRASH
         watchdog_kick();
         poll();
+#if TEST == 13
+        const uint32_t *model_system = (const uint32_t *)MODEL_SYSTEM;
+        static int fetched;
+        if (how == RUN_SLOT && !fetched && now_us() > 1000000) fetched = 1, plat_run(model_system, (int)model_system[11] + 4);
+        if (how != RUN_SLOT && now_us() > 3000000 && !leave_at && store_quiet()) leave("kept");
+#endif
         if (test_us && !stressed && now_us() > 3000000) stressed = 1, bus_scan(), stress();
         if (log_shown) {
             urgent = 0;

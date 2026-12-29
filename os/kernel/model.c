@@ -18,10 +18,15 @@ static void save(const char *name, const void *data, int n) {
     if (f >= 0) host(5, write), host(2, &f);
 }
 
-static uint8_t disk[2305 * 512] __attribute__((aligned(4))); // our area; kept in a file, so a second run continues from it
+// Our area; kept in a file, so a second run continues from it. In a place of its own, so that it also
+// outlives a kernel starting the next one. Only the test of that keeps all of it in the file.
+enum { SECTORS = 4096 + 2 * 16384, IN_FILE = TEST == 13 ? SECTORS : 2305 };
+static uint8_t *const disk = (uint8_t *)0x5a000010;
+static uint32_t *const disk_read = (uint32_t *)0x5a000000;
+extern char _start[];
 
 static __attribute__((noreturn)) void stop(void) {
-    save("disk.raw", disk, sizeof disk);
+    save("disk.raw", disk, IN_FILE * 512);
     save("kernel.log", (void *)LOG_AT, LOG_SIZE);
     host(0x18, (void *)0x20026);
     for (;;) {}
@@ -124,7 +129,7 @@ static uint8_t chip_read(int addr, int i) {
     if (r == 0xf0) return (uint8_t)page_no;
     if (halted || !start_us) return 0;
     if (r >= 0xb0 && r < 0xb4) return TEST == 2 && stopped() ? 0 : 0x5a;
-    if (at < 0 || script[at].x < 0 || TEST == 8 || TEST == 9) return 0; // nobody touches it in a test run
+    if (at < 0 || script[at].x < 0 || TEST == 8 || TEST == 9 || TEST == 13) return 0; // nobody touches it in a test run
     int x = script[at].x * 4 / 5, y = script[at].y * 4 / 5;
     if (r >= 0x84) r = 0x84 + (r - 0x84) % 4;
     return r == 0x80 ? 1 : r == 0x84 ? (uint8_t)y : r == 0x85 ? (uint8_t)(y >> 8) : r == 0x86 ? (uint8_t)x : r == 0x87 ? (uint8_t)(x >> 8 | 0x10) : 0;
@@ -225,13 +230,13 @@ static void mmc_wr(uint32_t a, uint32_t v) {
             for (int i = 0; i < 128; i++) fifo[i] = 0;
             if (at == 90112 || at == 114688) memcpy(fifo, "ANDROID!", 8);
             else {
-                NEED(at >= AREA && at < AREA + 2305);
+                NEED(at >= AREA && at < AREA + SECTORS);
                 memcpy(fifo, disk + (at - AREA) * 512, 512);
             }
             fifo_in = 128;
             events = 4, data_due = now_us() + 150;
         } else {
-            NEED(v == 0x2758 && at >= AREA && at < AREA + 2305 && fifo_in == 128 && !fifo_out && TEST != 6);
+            NEED(v == 0x2758 && at >= AREA && at < AREA + SECTORS && fifo_in == 128 && !fifo_out && TEST != 6);
             int cut = TEST == 7 && ++writes == 8; // half a sector, in the middle of the third save
             memcpy(disk + (at - AREA) * 512, fifo, cut ? 256 : 512);
             if (cut) {
@@ -919,8 +924,15 @@ void model_start(void) {
     pwm[5] = 0x4d5, pwm[6] = 0x36e, pwm[7] = TEST == 8 ? 0 : 0xb;
     mmc[0] = 0x30, mmc[0x6c / 4] = 0x5342270a, mmc[0x18 / 4] = 0x10000, mmc[0x24 / 4] = 0x280c;
     int open[3] = {(int)"disk.raw", 1, 8}, f = host(1, open);
-    int read[3] = {f, (int)disk, sizeof disk};
-    if (f >= 0) host(6, read), host(2, &f);
+    int read[3] = {f, (int)disk, IN_FILE * 512};
+    if (f >= 0 && *disk_read != 1) host(6, read);
+    if (f >= 0) host(2, &f);
+    *disk_read = 1;
+#if TEST == 13
+    uint32_t *fetched = (uint32_t *)MODEL_SYSTEM; // this very kernel, as if it came from GitHub
+    memcpy(fetched, _start, ((uint32_t *)_start)[11]);
+    fetched[fetched[11] / 4] = crc32(fetched, fetched[11]);
+#endif
     if (TEST == 8) memcpy(disk + 2048 * 512, "FROSLOG!\0\0\0\0\5", 13);
     if (TEST == 6) disk[5 * 32 * 512 + 100] = 7;
     usb[0x40 / 4] = 0x4f54310a, usb[0x44 / 4] = 0x24, usb[0x48 / 4] = 2 << 10, usb[0x4c / 4] = 0x3cc0000, usb[0x50 / 4] = 1 << 25 | 1 << 14;

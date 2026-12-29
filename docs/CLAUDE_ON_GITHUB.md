@@ -26,8 +26,11 @@ it. It only opens this one repository. Take it back on GitHub at any time.
 
 ## In use
 
-- A new system runs **from memory**. After losing power the frame starts the one in its slot; the
-  Update button in the Code app fetches the newest again. `loop/fr.ps1 kernel` makes one permanent.
+- A new system starts from memory and **is stored once it has run for a minute**. From then on the one in
+  the startup slot starts it by itself. The slot is never changed, so there is always one to fall back
+  on: a stored system that is damaged, or three times did not last a minute, is left alone.
+- That is about our own system. After losing power the frame still starts Linux, from the main slot.
+- Settings, Apps: an app that is off is not on the home screen, and stays off in newer versions.
 - One that hangs is restarted within half a minute, into Linux. One with a mistake that still runs:
   switch the frame off and on.
 - It restarts into a new system only while the Code app is open.
@@ -47,6 +50,8 @@ the emulator do not work. Of docs/AGENT.md, "Where things are" and what follows 
 - Look at your app before you finish: have os/plat/host.c open it, touch it and `shot()` it, and Read
   the picture. Add a check or two there for what could go wrong. If the home screen's cards move, the
   positions in host.c and in the script in os/kernel/model.c must follow.
+- A new app gets a card in os/core/home.c. That also gives it a switch in Settings, which goes by its name
+  in app_names, at most 11 letters. After eight cards the home screen gets a second page.
 - Leave os/kernel/ alone unless that is what was asked for. Never touch os/kernel/store.c, the updating
   (hub.c, plat_run) or the watchdog in passing: a mistake there needs a PC to repair.
 - Write your answer to build/say.txt: plain ASCII, at most five short lines of 80 letters, no markdown.

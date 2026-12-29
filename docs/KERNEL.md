@@ -120,6 +120,12 @@ is blank in our backup. The Linux version keeps its own saves elsewhere; the two
 - A save goes to the next of 64 places with a number and a checksum, and is read back. The one
   before stays, so losing power in the middle loses at most the newest change.
 - It saves 0.3 s after the last change and does one block at a time between touches.
+- There is room for 15 names of at most 1024 bytes each. More are not saved, and the log says so.
+- **A system fetched from GitHub** goes to one of two places from sector 4096 of that area, 60 s after it
+  started, a block at a time. It is read back, and only then signed. The system in the startup slot
+  looks there first thing and starts the newest that is newer than itself. It counts the starts, and
+  the count goes back to zero after a minute, so one that keeps failing is given up after three.
+- What `mkkernel.py try` sends is not stored.
 - A proper restart leaves the log there too: `loop\fr.ps1 kernel-log`.
 
 ## Quick touch

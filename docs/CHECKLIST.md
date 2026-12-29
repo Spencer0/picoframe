@@ -13,7 +13,7 @@ Each step is tried from the spare slot before it counts as done.
 - [x] New kernels started over USB in 2 seconds, without writing to the chip
 - [x] Claude on the PC can change picoframe itself, asked from the frame
 - [x] Scores and settings saved *(works across restarts; pulling the plug not tried yet)*
-- [x] A Linux card on the home screen, our own power-on picture, test runs on the PC
+- [x] Our own power-on picture, test runs on the PC
 
 ## What is missing, in order
 
@@ -37,12 +37,14 @@ The largest gap. The compiler does not need it, but everything that drops the PC
 - [x] **Ask** in the Code app, and follow the answer
 - [x] **Build on GitHub**: the kernel needs only clang and lld now, and none of the makers' files
 - [x] **Fetch a new system and start it**, without a cable
-- [ ] **Connect it**: push, the Claude token in the repository, a GitHub token on the frame
-- [ ] "Make me a snake game", start to finish, with the cable to the PC out
+- [x] **Connect it**: push, the Claude token in the repository, a GitHub token on the frame
+- [x] "Add a snake game to the home screen", start to finish: 3.5 minutes
+- [ ] The same with the cable to the PC out
 
 ### 3. Nicer
 
-- [ ] **Keep a fetched system** through a power cut, going back by itself if it does not start well
+- [x] **Keep a fetched system** through a restart, going back by itself if it does not start well
+- [x] **Choose the apps** on the home screen, in Settings
 - [ ] **Apps apart from the system**, so that a broken one closes and the frame goes on. Then a restart is not needed either
 
 ### 4. Ours starts first
@@ -51,7 +53,7 @@ Can happen any time after a few days of normal use; nothing above waits for it.
 
 - [ ] Pull the plug during use: scores still there
 - [ ] Power button works
-- [ ] The Linux card can start Linux from the spare slot
+- [ ] A way from Linux to our system without the PC: after a power cut the frame is in Linux
 - [ ] Our kernel in the main slot, Linux in the spare
 
 ## Whenever we feel like it

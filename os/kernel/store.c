@@ -7,6 +7,8 @@
 //                          place, so the one before survives if the power goes meanwhile.
 //   sectors 2048 to 2304   the log of the last run, for loop/fr.ps1 kernel-log. The PC can put a
 //                          number of seconds in its first sector, for a test run that ends itself.
+//   from sector 4096       2 places of 8 MB for a system fetched from GitHub. The one in the startup slot
+//                          starts the newest of them, and is never changed: it is what we fall back on.
 #include "hw.h"
 #include "../core/plat.h"
 
@@ -18,11 +20,14 @@ enum { DONE = 4, DATA_OVER = 8, ANY_ERROR = 0xbfc2, BUSY = 1 << 9 };
 #define FAILED_BITS 0xfdf80000u // in the card's answer
 
 enum { AREA = 2711552, PLACES = 64, PLACE = 32, LOG_PLACE = PLACES * PLACE, LOG_SECTORS = 256, AREA_END = AREA + LOG_PLACE + 1 + LOG_SECTORS };
-enum { MAGIC0 = 0x534f5246, SAVE1 = 0x45564153, LOG1 = 0x21474f4c }; // "FROS" "SAVE", "FROS" "LOG!"
+enum { KEEP = AREA + 4096, KEEP_PLACE = 16384, KEEP_BODY = 8, KEEP_END = KEEP + 2 * KEEP_PLACE }; // facts, starts, and from 8 on the system
+enum { SAVES = 15 }; // of 1044 bytes, so that all of them fit in a place
+enum { MAGIC0 = 0x534f5246, SAVE1 = 0x45564153, LOG1 = 0x21474f4c, KEEP1 = 0x5045454b }; // "FROS" and "SAVE", "LOG!" or "KEEP"
 
 typedef struct { uint32_t magic0, magic1, seq, len, crc; } Head;
 typedef struct { char name[16]; int len; } Entry;
-static struct { Entry e; uint8_t data[1024]; } saves[8];
+static struct { Entry e; uint8_t data[1024]; } saves[SAVES];
+_Static_assert(sizeof(Head) + sizeof saves <= PLACE * 512, "the saves do not fit in their place");
 static union { Head h; uint8_t b[PLACE * 512]; uint32_t w[PLACE * 128]; } rec;
 static uint32_t block[128], seqs[PLACES];
 
@@ -73,7 +78,7 @@ static int read_block(uint32_t sector) {
 
 // Only ever inside our own area, and only once everything there has been checked.
 static int write_begin(uint32_t sector) {
-    if (!may_write || sector < AREA || sector >= AREA_END) return 0;
+    if (!may_write || !((sector >= AREA && sector < AREA_END) || (sector >= KEEP && sector < KEEP_END))) return 0;
     if ((rd(STATUS) >> 17 & 0x1fff) != 0) clean();
     return ask(0x2758, sector);
 }
@@ -84,15 +89,16 @@ static int write_state(void) { // 0 busy, 1 done, -1 failed
     return e & DATA_OVER && !(rd(STATUS) & BUSY);
 }
 
-uint32_t crc32(const void *data, uint32_t n) {
+static uint32_t crc_more(uint32_t c, const void *data, uint32_t n) {
     const uint8_t *p = data;
-    uint32_t c = 0xffffffff;
     while (n--) {
         c ^= *p++;
         for (int i = 0; i < 8; i++) c = c >> 1 ^ (c & 1 ? 0xedb88320 : 0);
     }
-    return ~c;
+    return c;
 }
+
+uint32_t crc32(const void *data, uint32_t n) { return ~crc_more(0xffffffff, data, n); }
 
 // ---- starting: a block at a time, so touch never waits ----------------------
 
@@ -103,7 +109,7 @@ static void off(const char *why) {
 }
 
 static int find(const char *name) {
-    for (int i = 0; i < 8; i++) {
+    for (int i = 0; i < SAVES; i++) {
         int k = 0;
         while (name[k] && saves[i].e.name[k] == name[k]) k++;
         if (saves[i].e.len && !name[k] && !saves[i].e.name[k]) return i;
@@ -114,8 +120,8 @@ static int find(const char *name) {
 static void put(const char *name, const void *data, int len) {
     int i = find(name), n = (int)strlen(name);
     if (n > 15 || len < 1 || len > 1024) return;
-    for (int k = 0; i < 0 && k < 8; k++) if (!saves[k].e.len) i = k;
-    if (i < 0) return;
+    for (int k = 0; i < 0 && k < SAVES; k++) if (!saves[k].e.len) i = k;
+    if (i < 0) return klog("storage: no room to save %s", name);
     memset(saves[i].e.name, 0, 16);
     memcpy(saves[i].e.name, name, n);
     memcpy(saves[i].data, data, len);
@@ -237,7 +243,7 @@ static void begin(void) {
     store_saving();
     memset(&rec, 0, sizeof rec);
     uint32_t at = sizeof(Head);
-    for (int i = 0; i < 8; i++) {
+    for (int i = 0; i < SAVES; i++) {
         int n = saves[i].e.len;
         if (!n) continue;
         memcpy(rec.b + at, &saves[i].e, sizeof(Entry));
@@ -287,15 +293,148 @@ static void save_step(void) {
     }
 }
 
+// ---- keeping a fetched system --------------------------------------------
+
+typedef struct { uint32_t magic0, magic1, seq, len, crc, time; } Kept;
+enum { WAITING, COPYING, COMPARING, SIGNING, KEPT, NOT_KEPT };
+static int kind, at_place, keeping, flying, step; // flying: a block is being written
+static uint32_t keep_crc, sum, keep_seq;
+static uint64_t flew_at;
+#ifdef VIRT
+#define KEEP_AFTER 2000000
+#else
+#define KEEP_AFTER 60000000 // one that crashes or hangs does not get this far
+#endif
+
+void kept_begin(int how, int place, uint32_t crc) { kind = how, at_place = place & 1, keep_crc = crc; }
+
+const char *plat_kept(void) {
+    if (kind == RUN_SLOT) return "This version is stored in the frame's startup slot.";
+    if (kind == RUN_TRIAL) return "On trial from the PC. A restart brings back the stored version.";
+    if (kind == RUN_KEPT || keeping == KEPT) return "This version is stored.";
+    return keeping == NOT_KEPT || state == OFF ? "This version could not be stored. A restart brings back the one before." : "A new version. It is stored once it has run for a minute.";
+}
+
+static int read_kept(int p, Kept *k) { // 1 there is one, 0 there is none, -1 not our data, or not readable
+    if (!read_block(KEEP + p * KEEP_PLACE)) return -1;
+    memcpy(k, block, sizeof *k);
+    if (k->magic0 == MAGIC0 && k->magic1 == KEEP1) return k->len >= 0x100 && k->len <= (KEEP_PLACE - KEEP_BODY) * 512 && !(k->len & 3);
+    return blank() ? 0 : -1;
+}
+
+static int write_now(uint32_t to) {
+    int e = 0;
+    if (!write_begin(to)) return 0;
+    for (uint64_t t = now_us(); !(e = write_state()) && now_us() - t < 500000;) {}
+    return e == 1;
+}
+
+void store_open(void) { while (state == STARTING) start_step(); }
+
+// Only the system in the startup slot calls this, before anything else runs. Returns if there is nothing newer.
+void kept_start(uint32_t newer_than) {
+    Kept k[2];
+    int have[2];
+    if (state != READY) return;
+    for (int p = 0; p < 2; p++) have[p] = read_kept(p, &k[p]) == 1 && k[p].time > newer_than;
+    while (have[0] || have[1]) {
+        int p = have[1] && (!have[0] || k[1].seq > k[0].seq);
+        uint32_t at = KEEP + (uint32_t)p * KEEP_PLACE;
+        have[p] = 0;
+        if (!read_block(at + 1)) continue;
+        uint32_t starts = block[0] == MAGIC0 ? block[1] : 0;
+        if (starts >= 3) {
+            klog("storage: the system in place %d did not last a minute, three times. Leaving it", p);
+            continue;
+        }
+        memset(block, 0, 512);
+        block[0] = MAGIC0, block[1] = starts + 1;
+        if (!write_now(at + 1)) return;
+        uint64_t t = now_us();
+        uint32_t s = 0, sectors = (k[p].len + 511) / 512;
+        for (; s < sectors && read_block(at + KEEP_BODY + s); s++) {
+            memcpy((uint8_t *)LOAD_AT + s * 512, block, 512);
+            if (!(s & 63)) watchdog_kick();
+        }
+        if (s < sectors || crc32((void *)LOAD_AT, k[p].len) != k[p].crc) {
+            klog("storage: the system in place %d is damaged", p);
+            continue;
+        }
+        klog("storage: system %u from place %d, read in %u us", k[p].seq, p, (uint32_t)(now_us() - t));
+        run_kept(p);
+    }
+}
+
+static void not_kept(const char *why) {
+    klog("storage: the new system is not kept: %s", why);
+    keeping = NOT_KEPT, flying = 0;
+}
+
+static void fly(uint32_t to) {
+    if (!write_begin(to)) return not_kept("write refused");
+    flying = 1, flew_at = now_us();
+}
+
+int store_quiet(void) { return keeping >= KEPT; }
+
+static void keep_step(void) { // a block at a time, and the facts last: until then there is nothing there
+    const uint32_t *h = (const uint32_t *)LOAD_AT;
+    uint32_t place = KEEP + (uint32_t)at_place * KEEP_PLACE, len = h[11];
+    int sectors = (int)(len + 511) / 512;
+    if (flying) {
+        int s = write_state();
+        if (!s && now_us() - flew_at < 1000000) return;
+        flying = 0;
+        if (s != 1) return clean(), not_kept("write failed");
+        if (keeping == COPYING && ++step == sectors + 2) keeping = COMPARING, step = 0, sum = 0xffffffff;
+        else if (keeping == SIGNING) keeping = KEPT, klog("storage: this system is kept in place %d", at_place);
+        return;
+    }
+    if (keeping == WAITING) {
+        if (now_us() < KEEP_AFTER) return;
+        if (kind == RUN_KEPT) { // it runs well: forget how often it was started
+            memset(block, 0, 512);
+            keeping = SIGNING;
+            return fly(place + 1);
+        }
+        Kept k[2];
+        int a = read_kept(0, &k[0]), b = read_kept(1, &k[1]);
+        if (a < 0 || b < 0) return not_kept("something else is in its place");
+        if (len > (KEEP_PLACE - KEEP_BODY) * 512) return not_kept("it is too large");
+        at_place = a && (!b || k[1].seq < k[0].seq); // over the older one
+        keep_seq = 1 + (a && k[0].seq > (b ? k[1].seq : 0) ? k[0].seq : b ? k[1].seq : 0);
+        keeping = COPYING, step = 0;
+    } else if (keeping == COPYING) {
+        memset(block, 0, 512);
+        int s = step - 2; // first the facts and the starts of the old one go
+        if (s >= 0) memcpy(block, (const uint8_t *)h + s * 512, s == sectors - 1 ? len - (uint32_t)s * 512 : 512);
+        fly(place + (s < 0 ? (uint32_t)step : KEEP_BODY + (uint32_t)s));
+    } else if (keeping == COMPARING) {
+        if (!read_block(place + KEEP_BODY + (uint32_t)step)) return not_kept("read back failed");
+        sum = crc_more(sum, block, step == sectors - 1 ? len - (uint32_t)step * 512 : 512);
+        if (++step < sectors) return;
+        if (~sum != keep_crc) return not_kept("wrong data");
+        memset(block, 0, 512);
+        Kept k = {MAGIC0, KEEP1, keep_seq, len, keep_crc, h[13]};
+        memcpy(block, &k, sizeof k);
+        keeping = SIGNING;
+        fly(place);
+    }
+}
+
 void store_poll(void) {
     if (state == STARTING) start_step();
-    else if (state == READY) save_step();
+    else if (state == READY) {
+        if (!flying) save_step();
+        if (flying || (kind >= RUN_NEW && keeping < KEPT && doing == IDLE && !dirty_at)) keep_step();
+    }
 }
 
 // Before a restart: finish saving, then keep the log where the PC can read it.
 void store_end(void) {
     uint64_t t = now_us();
     while (state == STARTING && now_us() - t < 1000000) start_step();
+    while (flying && now_us() - t < 2000000) keep_step();
     if (dirty_at) changed_at = 0;
     while (state == READY && (dirty_at || doing) && now_us() - t < 2000000) save_step();
     if (state != READY || doing) return;

@@ -90,8 +90,7 @@ static void net_close(void) {
     linked = net_len = 0;
 }
 
-const char *plat_other(void) { return 0; }
-void plat_leave(void) {}
+const char *plat_kept(void) { return "This version is stored."; }
 int plat_smooth(int on) { (void)on; return 0; }
 const char *plat_wifi(int look) { (void)look; return 0; }
 int plat_nets(Net *out, int max) { (void)out, (void)max; return 0; }

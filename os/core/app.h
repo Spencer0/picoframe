@@ -13,6 +13,9 @@ typedef struct {
 extern const App home_app, clock_app, g2048_app, weather_app, monitor_app, code_app, settings_app, web_app, snake_app;
 enum { HOME, CLOCK, G2048, WEATHER, MONITOR, CODE, SETTINGS, WEB, SNAKE, APPS };
 int snake_over(void); // for the tests
+int app_on(int which);            // 0 if it was switched off in Settings: then it is not on the home screen
+void app_set(int which, int on);
+int home_card(int i, const char **name, uint32_t *color); // the app on card i, whether on or off; -1 after the last
 extern const char *const app_names[APPS]; // for the command line
 
 void app_start(int which, uint64_t now);

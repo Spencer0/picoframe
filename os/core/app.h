@@ -10,8 +10,8 @@ typedef struct {
     int (*draw)(uint64_t now, int force); // 1 if it changed the picture
 } App;
 
-extern const App home_app, clock_app, g2048_app, weather_app, monitor_app, code_app, settings_app, web_app, snake_app, hue_app;
-enum { HOME, CLOCK, G2048, WEATHER, MONITOR, CODE, SETTINGS, WEB, SNAKE, HUE, APPS };
+extern const App home_app, clock_app, g2048_app, weather_app, monitor_app, code_app, settings_app, web_app, snake_app, hue_app, draw_app;
+enum { HOME, CLOCK, G2048, WEATHER, MONITOR, CODE, SETTINGS, WEB, SNAKE, HUE, DRAW, APPS };
 void hue_poll(uint64_t now, int watched); // watched: 1 while the lights are on the screen
 void hue_bulb(int cx, int cy, float s, uint32_t c, int a);
 int snake_over(void); // for the tests

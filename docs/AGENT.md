@@ -37,7 +37,7 @@ Run these from the repository root:
       gfx.h      all drawing: gradient, round, line, fill, text, clip. Colours are 0xRRGGBB, then opacity 0-255
       plat.h     what apps may ask of the machine: clock, saves, stats, a line to the PC
       keyboard.c the on-screen keyboard. redraw() in app.c: draw only a part of the picture again
-      home.c     the cards. clock.c g2048.c weather.c monitor.c code.c settings.c web.c hue.c: the apps
+      home.c     the cards. clock.c g2048.c weather.c monitor.c code.c settings.c web.c hue.c snake.c draw.c: the apps
       json.c     reading answers from GitHub and the Hue Bridge
       hub.c      asking Claude through GitHub. http.c tls.c cipher.c: secure connections
     os/kernel/   our kernel: start.S, kernel.c (main loop), frame.c (screen, touch, sensor), store.c (saves),

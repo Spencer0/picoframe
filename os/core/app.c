@@ -3,8 +3,8 @@
 #include "hub.h"
 #include "plat.h"
 
-static const App *const apps[] = {&home_app, &clock_app, &g2048_app, &weather_app, &monitor_app, &code_app, &settings_app, &web_app, &snake_app, &hue_app};
-const char *const app_names[APPS] = {"home", "clock", "2048", "weather", "monitor", "code", "settings", "web", "snake", "hue"};
+static const App *const apps[] = {&home_app, &clock_app, &g2048_app, &weather_app, &monitor_app, &code_app, &settings_app, &web_app, &snake_app, &hue_app, &draw_app};
+const char *const app_names[APPS] = {"home", "clock", "2048", "weather", "monitor", "code", "settings", "web", "snake", "hue", "draw"};
 static int cur, next = -1, force, corner, home_down;
 
 // Apps switched off in Settings, by name: a new version may number them differently, or not have one.

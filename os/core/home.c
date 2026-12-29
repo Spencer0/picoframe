@@ -6,7 +6,7 @@ enum { CW = 285, CH = 268, TOP = 216, GAP = 20, COLS = 4, PAGE = 8, X0 = (W - CO
 static const struct { int app; const char *name; uint32_t color; } cards[] = {
     {WEB, "Web", 0xe8643c}, {CLOCK, "Clock", 0x3d5afe}, {WEATHER, "Weather", 0x1f9bd6}, {G2048, "2048", 0xf2a33a},
     {MONITOR, "System", 0x1fa37a}, {CODE, "Code", 0x8a4fd8}, {SNAKE, "Snake", 0x2fa84f},
-    {HUE, "Lights", 0xd9487d}};
+    {HUE, "Lights", 0xd9487d}, {DRAW, "Draw", 0x0f9aa8}};
 enum { N = sizeof cards / sizeof *cards };
 static int shown[N], count, page, from_x; // the cards that are switched on; a swipe turns the page
 enum { GEAR = 100, GX = W - X0 - 84, GY = 82, GS = 84 }; // the settings button, next to the date
@@ -58,7 +58,7 @@ static void touch(int type, int x, int y, uint64_t now) {
     int at = card_at(x, y), was = pressed;
     (void)now;
     if (type == DOWN) pressed = at, from_x = x;
-    if (type == MOVE && at != pressed) pressed = -1;
+    if (type == MOVE && (at != pressed || x - from_x > 120 || from_x - x > 120)) pressed = -1; // a swipe, even within one card
     if (type == UP) {
         if (pressed >= 0 && at == pressed) {
             app_switch(at == GEAR ? SETTINGS : cards[shown[at]].app);
@@ -105,6 +105,12 @@ static void icon(int app, int cx, int cy) {
         static const signed char ray[5][2] = {{-10, 0}, {-7, -7}, {0, -10}, {7, -7}, {10, 0}};
         hue_bulb(cx, cy + 14, 1.1f, 0xffffff, 255);
         for (int i = 0; i < 5; i++) gfx_line(cx + ray[i][0] * 5.4f, cy + ray[i][1] * 5.4f, cx + ray[i][0] * 7.4f, cy + ray[i][1] * 7.4f, 8, 0xffe08a, 255);
+    } else if (app == DRAW) { // a line on paper, and the pencil that drew it
+        static const signed char p[7][2] = {{-60, 26}, {-46, 2}, {-30, 0}, {-22, 20}, {-8, 38}, {8, 34}, {16, 22}};
+        gfx_round(cx - 84, cy - 62, 168, 124, 20, 0xffffff, 255);
+        for (int i = 0; i < 6; i++) gfx_line(cx + p[i][0], cy + p[i][1], cx + p[i + 1][0], cy + p[i + 1][1], 10, 0xe5343d, 255);
+        gfx_line(cx + 18, cy + 18, cx + 30, cy + 2, 8, 0x1d2a3b, 255);
+        gfx_line(cx + 34, cy - 4, cx + 74, cy - 58, 24, 0xffb21f, 255);
     } else if (app == MONITOR) {
         static const uint8_t h[5] = {44, 78, 60, 112, 92};
         for (int i = 0; i < 5; i++) gfx_round(cx - 72 + i * 30, cy + 62 - h[i], 22, h[i], 8, 0xffffff, i == 3 ? 255 : 190);

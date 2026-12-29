@@ -151,7 +151,7 @@ int main(int argc, char **argv) {
     shot(dir, "clock24");
     app_touch(DOWN, 60, 60, now), app_touch(UP, 60, 60, now); // home
     app_draw(now);
-    app_touch(DOWN, 1000, 450, now), app_touch(MOVE, 700, 100, now), app_touch(UP, 700, 100, now);
+    app_touch(DOWN, 1000, 450, now), app_touch(MOVE, 1000, 100, now), app_touch(UP, 1000, 100, now);
     app_draw(now);
     shot(dir, "home_evening"); // sliding off a card must not open it
     app_touch(DOWN, 1000, 450, now), app_touch(UP, 1000, 450, now);
@@ -244,6 +244,77 @@ int main(int argc, char **argv) {
     app_draw(now);
     CHECK(!snake_over());
     app_start(HOME, now);
+    app_draw(now);
+
+    // Draw: a swipe, even within one card, leads to its card on the second page. Lines stay on the paper.
+    app_touch(DOWN, 440, 450, now), app_touch(MOVE, 370, 450, now), app_touch(MOVE, 360, 450, now), app_touch(UP, 360, 450, now);
+    app_draw(now);
+    CHECK(app_current() == CLOCK); // too short for a swipe
+    TAP(60, 60);
+    app_draw(now);
+    app_touch(DOWN, 600, 450, now), app_touch(MOVE, 500, 450, now), app_touch(MOVE, 400, 450, now), app_touch(UP, 400, 450, now);
+    app_draw(now);
+    CHECK(app_current() == HOME);
+    shot(dir, "home_second");
+    TAP(182, 350);
+    app_draw(now);
+    CHECK(app_current() == DRAW);
+#define DOT(x, y) (gfx_px[(W - 1 - (x)) * H + (y)] & 0xffffff)
+#define STROKE(x0, y0, x1, y1) (app_touch(DOWN, x0, y0, now), app_touch(MOVE, x1, y1, now), app_touch(UP, -1, -1, now)) // as a long hold ends
+    CHECK(DOT(700, 400) == 0xffffff && DOT(W - 1, H - 1) == 0xffffff);
+    app_touch(DOWN, 300, 200, now);
+    CHECK(app_draw(now) == 1 && gfx_right - gfx_left < 30 && gfx_bottom - gfx_top < 30 && DOT(300, 200) == 0x15171c); // a dot, at once
+    app_touch(MOVE, 500, 200, now), app_touch(MOVE, 500, 300, now); // two before the next picture
+    CHECK(gfx_right - gfx_left < 30); // nor may they move the limits of the one being copied
+    app_touch(UP, 500, 300, now);
+    CHECK(app_draw(now) == 1 && DOT(400, 200) == 0x15171c && DOT(500, 250) == 0x15171c && app_draw(now) == 0);
+    for (int i = 0; i < 8; i++) { // every color, and each width
+        TAP(50 + i % 2 * 76, 180 + i / 2 * 76);
+        TAP(34 + i % 3 * 54, 497);
+        app_touch(DOWN, 620 + i * 80, 120, now);
+        for (int k = 1; k < 60; k++) app_touch(MOVE, 620 + i * 80 + (k / 10 % 2 ? 10 - k % 10 : k % 10) * 3, 120 + k * 5, now);
+        app_touch(UP, 640, 420, now);
+        app_draw(now);
+        for (int k = 0; k < i; k++) CHECK(DOT(620 + i * 80, 120) != DOT(620 + k * 80, 120));
+    }
+    TAP(34 + 2 * 54, 497);
+    STROKE(600, 600, 0, 600);     // into the buttons, but not over them
+    STROKE(90, 300, 700, 700);    // from the buttons: not a line
+    STROKE(1200, 700, 1279, 799); // the corner
+    app_draw(now);
+    CHECK(DOT(180, 600) != 0xffffff && DOT(600, 640) == 0xffffff && DOT(1279, 799) != 0xffffff);
+    uint32_t *drawn = malloc(W * H * 4);
+    memcpy(drawn, gfx_px, W * H * 4);
+    app_redraw(), app_draw(now);
+    CHECK(!memcmp(drawn, gfx_px, W * H * 4));
+    shot(dir, "draw");
+    TAP(60, 60);
+    app_draw(now);
+    CHECK(app_current() == HOME);
+    TAP(182, 350); // home is still on the second page, and the drawing still there
+    app_draw(now);
+    CHECK(app_current() == DRAW && !memcmp(drawn, gfx_px, W * H * 4));
+    free(drawn);
+    TAP(88, 600);
+    STROKE(380, 100, 380, 300); // the eraser, through the first line
+    app_draw(now);
+    CHECK(DOT(380, 200) == 0xffffff && DOT(480, 200) == 0x15171c);
+    TAP(88, 700);
+    app_draw(now);
+    shot(dir, "draw_sure");
+    CHECK(DOT(480, 200) == 0x15171c); // one tap does not clear it
+    CHECK(app_draw(now += 3100000) == 1 && app_draw(now) == 0);
+    TAP(88, 700);
+    app_draw(now);
+    CHECK(DOT(480, 200) == 0x15171c); // nor does a late second one
+    TAP(88, 700);
+    app_draw(now);
+    int inked = 0;
+    for (int x = 176; x < W; x++) for (int y = 0; y < H; y++) inked += DOT(x, y) != 0xffffff;
+    CHECK(!inked);
+    app_start(HOME, now);
+    app_draw(now);
+    app_touch(DOWN, 300, 600, now), app_touch(MOVE, 700, 600, now), app_touch(UP, 700, 600, now); // back to the first page
     app_draw(now);
 
     test_web(dir, now);

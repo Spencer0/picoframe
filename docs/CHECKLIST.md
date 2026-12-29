@@ -59,6 +59,7 @@ Done on 29 Dec 2026. What is left needs hands on the frame.
 
 - [x] Lights on a Hue Bridge: rooms and lights on and off
 - [x] Lights: brightness, eight colors, and the scenes Read, Relax and Rest. No other whites, on request
+- [x] Draw: eight colors, three widths and an eraser. The drawing lasts until a restart
 - [x] Weather and summer time without the PC, straight from Open-Meteo
 - [ ] Pick the place for the weather on the frame itself
 - [ ] More games, photo slideshow, night mode

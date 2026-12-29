@@ -63,7 +63,7 @@ def main():
 
     c, f = connect(b"KEY secret\n")
     hello = [f.readline().strip() for _ in range(4)]
-    check("greeting", hello[0] == "OK" and hello[1].startswith("TM ") and hello[2:] == ["WX test", "AI Ready"])
+    check("greeting", hello[0] == "OK" and len(hello[1].split()) == 3 and hello[2:] == ["WX test", "AI Ready"])
 
     def ask(s):
         c.sendall(s.encode() + b"\n")

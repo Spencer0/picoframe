@@ -42,11 +42,16 @@ static uint64_t now_us(void) {
 
 void plat_log(const char *s) { puts(s); }
 
+// The PC sends its distance from UTC, so there are no time zone files to depend on.
+static struct { int64_t time; int32_t zone, zone_set; } saved_time;
+
 void plat_clock(Clock *c) {
     struct timespec t;
     struct tm m;
     clock_gettime(CLOCK_REALTIME, &t);
-    localtime_r(&t.tv_sec, &m);
+    time_t local = t.tv_sec + saved_time.zone;
+    if (saved_time.zone_set) gmtime_r(&local, &m);
+    else localtime_r(&t.tv_sec, &m);
     *c = (Clock){m.tm_year + 1900, m.tm_mon, m.tm_mday, m.tm_wday, m.tm_hour, m.tm_min, m.tm_sec,
                  (int)(t.tv_nsec / 1000000)};
 }
@@ -163,14 +168,14 @@ int plat_send(const char *line) {
 static void keep_time(uint64_t t) {
     static uint64_t next;
     if (t < next) return;
-    int64_t now = time(NULL), old = 0;
-    if (!next && plat_load("time", &old, sizeof old) && old > now) {
-        struct timeval v = {(time_t)old, 0};
+    int64_t now = time(NULL);
+    if (!next && plat_load("time", &saved_time, sizeof saved_time) && saved_time.time > now) {
+        struct timeval v = {(time_t)saved_time.time, 0};
         if (!settimeofday(&v, NULL)) puts("clock set from the last known time");
-        now = old;
+        now = saved_time.time;
     }
     next = t + 60000000;
-    if (now > 1700000000) plat_save("time", &now, sizeof now);
+    if (now > 1700000000) saved_time.time = now, plat_save("time", &saved_time, sizeof saved_time);
 }
 
 static void net_line(char *s) {
@@ -179,7 +184,13 @@ static void net_line(char *s) {
         puts("bridge connected");
     } else if (!strncmp(s, "TM ", 3)) {
         // Without Android nothing else sets the clock.
-        struct timeval t = {atol(s + 3), 0};
+        char *end;
+        struct timeval t = {strtol(s + 3, &end, 10), 0};
+        long zone = strtol(end, &end, 10);
+        if (zone > -86400 && zone < 86400) {
+            if (!saved_time.zone_set || saved_time.zone != zone) app_redraw();
+            saved_time.zone = zone, saved_time.zone_set = 1;
+        }
         long off = t.tv_sec - time(NULL);
         if (t.tv_sec > 1700000000 && (off > 2 || off < -2) && !settimeofday(&t, NULL)) printf("clock moved by %ld s\n", off);
     } else app_line(s);
@@ -328,8 +339,22 @@ int main(int argc, char **argv) {
         perror("open");
         return 1;
     }
+    // The kernel starts in 16-bit colour, and Android normally changes that. This
+    // driver keeps the real format in "nonstd" and ignores the rest until it is zero.
+    if (f.line_length != H * 4) {
+        printf("switching to 32-bit colour, nonstd was %#x\n", v.nonstd);
+        v.nonstd = 0;
+        v.bits_per_pixel = 32;
+        v.red = (struct fb_bitfield){16, 8, 0}, v.green = (struct fb_bitfield){8, 8, 0};
+        v.blue = (struct fb_bitfield){0, 8, 0}, v.transp = (struct fb_bitfield){24, 8, 0};
+        v.xres_virtual = H, v.yres_virtual = W * 3, v.xoffset = v.yoffset = 0;
+        v.activate = FB_ACTIVATE_NOW | FB_ACTIVATE_FORCE;
+        if (ioctl(fb, FBIOPUT_VSCREENINFO, &v)) perror("set 32-bit colour");
+        ioctl(fb, FBIOGET_VSCREENINFO, &v);
+        ioctl(fb, FBIOGET_FSCREENINFO, &f);
+    }
     if (v.xres != H || v.yres != W || v.bits_per_pixel != 32 || f.line_length != H * 4 || f.smem_len < 3 * BYTES) {
-        puts("unexpected framebuffer layout");
+        printf("unexpected framebuffer layout: %ux%u, %u bits, line %u, memory %u\n", v.xres, v.yres, v.bits_per_pixel, f.line_length, f.smem_len);
         return 1;
     }
     // At power-on the panel still shows the maker's logo from other memory, so
@@ -342,7 +367,7 @@ int main(int argc, char **argv) {
         usleep(50000);
         off = live_page(f.smem_start);
     }
-    printf("screen page at %d\n", off);
+    printf("screen page at %d, line %u\n", off, f.line_length);
     uint8_t *mem = mmap(NULL, 3 * BYTES, PROT_READ | PROT_WRITE, MAP_SHARED, fb, 0);
     gfx_px = malloc(BYTES);
     if (mem == MAP_FAILED || !gfx_px) return 1;

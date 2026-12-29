@@ -15,7 +15,7 @@ if [ -f $D/pid ]; then
 fi
 
 if [ "$(getprop ro.frameos)" = 1 ]; then
-    stop frameos # the built-in copy; "start frameos" or a restart brings it back
+    setprop ctl.stop frameos # the built-in copy; "setprop ctl.start frameos" or a restart brings it back
     echo "our own OS, no Android"
 elif [ "$(getprop init.svc.zygote)" != stopped ]; then
     cat $BL/brightness > $D/brightness

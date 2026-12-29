@@ -256,7 +256,7 @@ int main(int argc, char **argv) {
     gfx_left = 0;
     gfx_copy(scr, 1);
     int bad = 0;
-    for (int i = 0; i < W * H; i++) bad += scr[i] != gfx_px[W * H - 1 - i];
+    for (int i = 0; i < W * H; i++) bad += scr[i] != (gfx_px[W * H - 1 - i] | 0xff000000);
     CHECK(!bad);
     memset(part, 0, W * H * 4);
     gfx_left = 500;
@@ -265,7 +265,7 @@ int main(int argc, char **argv) {
     CHECK(!bad);
     memset(part, 0, W * H * 4);
     gfx_copy(part, 0);
-    for (int i = 0; i < W * H; i++) bad += part[i] != (i < (W - 500) * H ? gfx_px[i] : 0);
+    for (int i = 0; i < W * H; i++) bad += part[i] != (i < (W - 500) * H ? gfx_px[i] | 0xff000000 : 0);
     CHECK(!bad);
     gfx_left = 0;
     printf("%d moves played, %d checks, %d failed\n", moves, checks, fails);

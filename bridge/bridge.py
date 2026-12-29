@@ -242,6 +242,19 @@ def adb_loop(key, state):
             time.sleep(4)
 
 
+def time_line():
+    """UTC, and how far this PC's clock is from it in seconds."""
+    now = time.time()
+    return "TM %d %d" % (now, time.localtime(now).tm_gmtoff)
+
+
+def time_loop(send):
+    """Corrects drift, and carries over daylight saving changes."""
+    while True:
+        time.sleep(600)
+        send(time_line())
+
+
 def serve(port, key, agent, state):
     s = socket.socket()
     s.setsockopt(socket.SOL_SOCKET, getattr(socket, "SO_EXCLUSIVEADDRUSE", socket.SO_REUSEADDR), 1)
@@ -276,7 +289,7 @@ def client(c, key, agent, state):
                 pass
         threading.Thread(target=writer, daemon=True).start()
         out.put("OK")
-        out.put("TM %d" % time.time())
+        out.put(time_line())
         if state["weather"]:
             out.put(state["weather"])
         out.put("AB Working" if agent.proc else "AI Ready")
@@ -317,6 +330,7 @@ def main():
     state["send"] = send
     key = secrets.token_hex(16)
     threading.Thread(target=weather_loop, args=(state,), daemon=True).start()
+    threading.Thread(target=time_loop, args=(send,), daemon=True).start()
     if sim:
         os.makedirs(os.path.dirname(SIM_KEY), exist_ok=True)
         with open(SIM_KEY, "w") as f:

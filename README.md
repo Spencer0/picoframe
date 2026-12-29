@@ -14,7 +14,7 @@ then move the same code to bare metal.
 - `first-pixels/`: pauses Android, draws to the screen, reads touch. No flashing.
 - `bridge/`: the PC side: weather, the time and the coding agent.
 - `os/`: the home screen and its apps. `core/` is portable, `plat/` is per machine.
-- `boot/`: startup without Android. See [docs/BOOT.md](docs/BOOT.md).
+- `os/boot/`: startup without Android. See [docs/BOOT.md](docs/BOOT.md).
 - `loop/`: the edit-run loop.
 - `tools-src/rkread.py`: read-only client for the USB recovery mode.
 - `CUSTOM_OS_PLAN.md`: the full plan. Written before testing; the README and docs win where they differ.

@@ -96,9 +96,10 @@ def main():
     def add(name, mode, path):
         with open(path, "rb") as f:
             new[name] = (mode, f.read())
-    add("init.rc", 0o100750, os.path.join(ROOT, "boot", "init.rc"))
-    add("os/run.sh", 0o100755, os.path.join(ROOT, "boot", "run.sh"))
+    add("init.rc", 0o100750, os.path.join(ROOT, "os", "boot", "init.rc"))
+    add("os/run.sh", 0o100755, os.path.join(ROOT, "os", "boot", "run.sh"))
     add("os/app", 0o100755, os.path.join(ROOT, "build", "app-os.stripped"))
+    add("sbin/su", 0o100755, os.path.join(ROOT, "build", "su"))
     # Only this PC may use adb, as in Android.
     add("adb_keys", 0o100640, os.path.expanduser("~/.android/adbkey.pub"))
     for name in ("init.rc", "os/run.sh"):

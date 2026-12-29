@@ -3,7 +3,6 @@
 
 on early-init
     write /sys/fs/selinux/checkreqprot 0
-    setcon u:r:init:s0
     start ueventd
 
 on init
@@ -24,13 +23,9 @@ on fs
     mount ext4 /dev/block/platform/1021c000.rksdmmc/by-name/system /system wait ro noatime
     mount ext4 /dev/block/platform/1021c000.rksdmmc/by-name/userdata /data wait noatime nosuid nodev noauto_da_alloc
 
-on load_all_props_action
-    load_all_props
-
 on late-init
     trigger early-fs
     trigger fs
-    trigger load_all_props_action
     trigger boot
 
 on boot
@@ -57,6 +52,11 @@ service ueventd /sbin/ueventd
 # init starts these again if they ever stop.
 service frameos /system/bin/sh /os/run.sh
     class default
+    seclabel u:r:recovery:s0
+
+service frameos_su /sbin/su --serve
+    class default
+    socket frameos_su stream 660 root shell
     seclabel u:r:recovery:s0
 
 service adbd /sbin/adbd --root_seclabel=u:r:su:s0

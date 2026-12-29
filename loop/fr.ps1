@@ -33,6 +33,8 @@ if ($Do -eq 'sim') {
 if ($Do -in 'image', 'check', 'install') {
     & (Join-Path (Split-Path $cc) 'llvm-strip.exe') -o "$root\build\app-os.stripped" "$root\build\app-os"
     if ($LASTEXITCODE) { 'Build the program first: loop\fr.ps1 run os'; exit 1 }
+    & $cc --target=armv7a-linux-androideabi23 -static -O2 -s -Wall -Wextra -fno-emulated-tls -o "$root\build\su" "$root\os\boot\su.c"
+    if ($LASTEXITCODE) { exit 1 }
     python -I "$root\tools-src\mkboot.py"
     if ($LASTEXITCODE -or $Do -eq 'image') { exit $LASTEXITCODE }
 }

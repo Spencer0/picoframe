@@ -13,7 +13,7 @@
 #   loop\fr.ps1 kernel                           WRITE our own kernel to the recovery slot, then start it once
 #   loop\fr.ps1 kernel-log                       what our kernel did, once the frame is back in the working OS
 #   loop\fr.ps1 logo-check                       draw our power-on picture and check, without writing
-#   loop\fr.ps1 logo                             WRITE our power-on picture (in the resource partition)
+#   loop\fr.ps1 logo                             WRITE our power-on picture (add 'turned' if it is upside down)
 #   loop\fr.ps1 logo-stock                       WRITE the maker's power-on picture back
 #   loop\fr.ps1 frameo                           WRITE Frameo's startup back to both slots, and start it
 param([Parameter(Mandatory)][ValidateSet('run', 'log', 'stock', 'sim', 'image', 'check', 'install', 'keep', 'keep-check', 'kernel', 'kernel-check', 'kernel-log', 'logo', 'logo-check', 'logo-stock', 'frameo')][string]$Do, [string]$Source,
@@ -53,7 +53,7 @@ if ($Do -in 'kernel', 'kernel-check') {
 }
 
 if ($Do -like 'logo*') {
-    $say = python -I "$root\tools-src\mklogo.py"
+    $say = python -I "$root\tools-src\mklogo.py" $Source
     $say
     if ($LASTEXITCODE -or "$say" -notmatch 'head (\w{32}) stock (\w{32}) ours (\w{32})') { exit 1 }
     $head, $old, $new = $Matches[1..3]

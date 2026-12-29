@@ -41,7 +41,7 @@ time zone).
 
 ```powershell
 .\loop\fr.ps1 logo-check   # draws ours (build/logo.png) and checks the frame, writing nothing
-.\loop\fr.ps1 logo         # WRITES it
+.\loop\fr.ps1 logo         # WRITES it; add 'turned' to both if it shows upside down
 .\loop\fr.ps1 logo-stock   # WRITES the maker's picture back
 ```
 

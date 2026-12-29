@@ -63,8 +63,10 @@ adb -s picoframe shell wifi scan    # look again; ask with `wifi` two seconds la
 - **The password** is typed in Settings and never stored or logged: while that screen is open the log leaves out where
   touches land. The key made from it is saved on the chip, unencrypted, so whoever has the frame can get on the network.
 - **Once on**, it asks the router for an address and logs the offer without taking it, as proof that traffic passes both ways.
-- **Seen on the frame:** a real router let us ask to join and turned down a wrong password, about 8 s after pressing Join.
-  The right password is not tried on a real router yet.
+- **Seen on the frame:** connected to a real router 50 ms after starting to join, and it offers us an address. A wrong
+  password is turned down after about 8 s. The first try after a restart is sometimes sent away, the next one works.
+- **Still there?** Once we are on, the chip keeps the network's beacons to itself, so their absence means nothing. We send
+  an empty frame every 8 s and look at whether it is confirmed; five misses in a row count as gone.
 - **To do:** take the address, then names, TCP and TLS. The random numbers in `join.c` are fine for WPA2, not yet for TLS.
 
 ## USB

@@ -266,7 +266,6 @@ static int kind_of(const uint8_t *r, uint32_t n) {
 
 static void on_beacon(const uint8_t *f, uint32_t n, int signal, int channel) {
     if (n < 36) return;
-    if (tuned && !memcmp6(f + 16, ours.id)) join_beacon();
     Station x = {.channel = (uint8_t)channel, .signal = signal, .seen = looks, .kind = f[34] & 0x10 ? NET_OTHER : NET_OPEN,
                  .interval = (uint16_t)(f[32] | f[33] << 8), .abilities = (uint16_t)(f[34] | f[35] << 8), .dtim = 1};
     memcpy(x.id, f + 16, 6);
@@ -344,7 +343,10 @@ static void on_message(uint8_t *m, uint32_t len) {
         if (doing != D_FRAME || !waiting) return;
         waiting = 0;
         return join_sent(!m[29]);
-    case E_GONE: return join_lost("the chip lost the network");
+    case E_GONE:
+        klog("wifi: the chip reports a loss, reason %d", m[32]);
+        if (m[32] == 3) join_lost("the chip lost the network"); // the others are news we get as frames too
+        return;
     case E_SCANNED:
         scanning = 0;
         if (tuned) queue(D_CHANNEL, ours.channel), queue(D_CONFIG + S_BEACONS, 1);

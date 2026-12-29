@@ -684,6 +684,7 @@ static void heard_all(void) { // a whole transfer has arrived
             uint32_t n = frame_n;
             uint8_t done[52] = {0};
             frame_n = 0;
+            done[1] = heard_w[1000] == 0x48 && ap_visits == 2; // the second time it falls silent. No beacons either: the real chip keeps them
             post_add(1, done, 52);
             return ap_hears(heard_w + 1000, n, (int)frame_locked);
         }
@@ -783,9 +784,6 @@ static void ap_clock(void) {
     static uint64_t next, change;
     if (now_us() < next || post_in - post_out > 2 || !(ap_bits >> 14 & 1)) return;
     next = now_us() + 100000;
-    static uint8_t b[300];
-    uint32_t n = beacon(b, "first", 2, 6);
-    air(b + 68, n - 68);
     if (frame_due == 1 && ap_visits == 1 && set_group[0]) frame_due = 2, change = now_us() + 1000000;
     if (frame_due == 2 && now_us() > change) frame_due = 3, ap_keys(0x1382, 1);
 }

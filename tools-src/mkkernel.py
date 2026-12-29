@@ -210,7 +210,7 @@ def test():
                                       "done with the kernel it sent"])],
         [("a wrong password", 12, ["wifi: Wrong password", "asked to stop", left])],
         [("Wi-Fi", 10, ["wifi: connected", "the router answers and offers 10.0.0.77", "new key for the group", "MODEL: our router got its answer",
-                         "sent away, reason 7", "wifi: running after", "version 9_9_9 model", "wifi: 3 networks nearby", "-055 ch  1  locked  alone",
+                         "sent away, reason 7", "no longer hears us", "wifi: running after", "version 9_9_9 model", "wifi: 3 networks nearby", "-055 ch  1  locked  alone",
                          "-055 ch  6  locked  first", "-055 ch 11  locked  second", "asked to stop", left])],
         [("no Wi-Fi chip", 11, ["wifi: no chip answers", "wifi: given up", "asked to stop", left])],
     ]
@@ -254,7 +254,7 @@ def test():
                         missing.append("keeping the password to itself")
                 if (len(items.get("network", b"")) == 72) != (n == 10):
                     missing.append("the network on the chip, found %s" % list(items))
-                if n == 10 and log.count("wifi: connected") != 2:
+                if n == 10 and log.count("wifi: connected") < 2:
                     missing.append("connecting twice")
             if n == 6 and seq:
                 missing.append("leaving other data alone")

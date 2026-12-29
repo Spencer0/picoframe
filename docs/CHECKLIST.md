@@ -24,7 +24,7 @@ The largest gap. The compiler does not need it, but everything that drops the PC
 - [x] **Wake the Wi-Fi chip**: power it, talk to it (SDIO), load its firmware
 - [x] **List the networks nearby**: 0.6 s to start, 1.4 s to look
 - [x] **Pick one** in Settings, from a list
-- [ ] **Join it**: type the password on the frame, WPA2, stay connected
+- [x] **Join it**: type the password on the frame, WPA2, stay connected, come back after a restart
 - [ ] **Network basics**: get an address, look up names, TCP (lwIP is a candidate)
 - [ ] **Secure connections** (HTTPS): a small TLS library, good random numbers, the right time
 - [ ] **Time and weather with the cable to the PC out.** Internet counts as done here

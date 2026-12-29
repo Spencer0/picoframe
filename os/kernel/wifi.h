@@ -25,8 +25,7 @@ extern uint8_t mac[6];
 // join.c
 void join_poll(void);
 void join_heard(const uint8_t *frame, uint32_t len);
-void join_sent(int ok);
-void join_beacon(void);           // our network is still there
+void join_sent(int ok);           // whether the network confirmed our frame
 void join_lost(const char *why);
 const char *join_state(void);     // 0 if there is nothing to say
 int join_busy(void);              // 1 while looking around would get in the way

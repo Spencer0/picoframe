@@ -9,7 +9,7 @@
 
 enum { NONE, HASH, FIND, TUNE, LOGIN, ASSOCIATE, KEYS, SETTLE, ON, PAUSE, REFUSED };
 static int state, tries, fails, looked;
-static uint64_t next_at, limit, joined_at, heard_at, alive_at;
+static uint64_t next_at, limit, joined_at, alive_at;
 static const char *why = "";
 
 typedef struct { char name[33]; uint8_t key[32], mac[6], open; } Saved;
@@ -331,12 +331,10 @@ static void on_packet(const uint8_t *ip, uint32_t n) {
 
 // ---- in and out ----------------------------------------------------------
 
-void join_beacon(void) { heard_at = now_us(); }
-
 void join_sent(int ok) {
     if (state != ON) return;
     if (ok) silent = 0;
-    else if (++silent >= 5) fail("the network no longer hears us");
+    else if (alive_at = now_us() + 1000000, ++silent >= 5) fail("the network no longer hears us");
 }
 
 void join_heard(const uint8_t *f, uint32_t n) {
@@ -426,16 +424,15 @@ void join_poll(void) {
             return;
         }
         state = ON, fails = tries = 0, silent = readable = unreadable = asked = 0;
-        joined_at = heard_at = t, alive_at = t + 1000000;
+        joined_at = t, alive_at = t + 1000000;
         klog("wifi: connected");
         if (!proven) proven = 1, plat_save("network", &us, sizeof us);
         ask_address();
         return;
     case ON:
-        if (t - heard_at > 8000000) return fail("the network has gone quiet");
         if (t < alive_at) return;
         if (asked && t - joined_at < 12000000) ask_address(), alive_at = t + 3000000;
-        else begin(0x48, at.id), radio_send(frame, 24, 0), alive_at = t + 20000000; // an empty frame: still here
+        else begin(0x48, at.id), radio_send(frame, 24, 0), alive_at = t + 8000000; // an empty frame: does it still confirm it? The chip keeps its beacons from us
         return;
     case PAUSE:
         if (t >= next_at) state = FIND;

@@ -9,6 +9,7 @@ Linux 3.10, with root over adb: `su 0 <command>`.
 **Route:** draw on the frame's existing kernel first, build the games there,
 then move the same code to bare metal.
 
+- `docs/CHECKLIST.md`: what is done and what comes next.
 - `docs/RECOVERY.md`: how to get back to stock, and what is still untested.
   **Read it before writing to any partition.**
 - `first-pixels/`: pauses Android, draws to the screen, reads touch. No flashing.

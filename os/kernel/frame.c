@@ -226,7 +226,8 @@ static void bus_tune(uint32_t us) { // for three bytes
 
 enum { GSL = 0x40, MOTION = 0x26 };
 int touch_state = TOUCH_STARTING;
-static int motion_ok;
+static int motion_ok, motion_tries;
+static uint64_t motion_at; // when to try starting it again
 extern const uint8_t touch_fw[], touch_fw_end[]; // pages of: 32-bit page number, 128 bytes
 
 static int gsl1(int reg, uint8_t v) { return bus_write(GSL, reg, &v, 1); }
@@ -243,8 +244,12 @@ static void motion_start(void) {
         if (!e) e = bus_write(MOTION, set[i][0], &v, 1);
         if (!i) wait_us(6000);
     }
+    // On the frame the first question, just after the touch chip starts, went unanswered.
     motion_ok = !e && id == 0x13;
-    klog("motion sensor id %x: %s", id, motion_ok ? "ok" : "not usable");
+    motion_at = now_us() + 200000;
+    motion_tries++;
+    if (motion_ok || motion_tries <= 3 || motion_tries == 25)
+        klog("motion sensor id %x: %s, try %d, error %d", id, motion_ok ? "ok" : "no answer", motion_tries, e);
 }
 
 int tilt_read(int *up) {
@@ -379,12 +384,13 @@ void touch_poll(void) {
     static int was_ready, bad;
     if (touch_state == TOUCH_FAILED) return;
     if (touch_state == TOUCH_STARTING) {
-        if (gsl_step()) motion_start();
+        if (gsl_step()) motion_tries = 0, motion_start();
         return;
     }
     // The chip raises its line for each reading. Also ask now and then, in case the
     // line is missed while drawing.
     uint64_t t = now_us();
+    if (!motion_ok && motion_tries < 25 && t >= motion_at) motion_start();
     int ready = !!(rd(GPIO2 + 0x50) & TOUCH_READY), edge = ready && !was_ready;
     was_ready = ready;
     if (edge || t >= next) {

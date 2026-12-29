@@ -137,7 +137,7 @@ def saved(where):
 
 def test():
     left, ready = "MODEL: restart into the working OS", "storage: ready"
-    full = ["touch check 0000005a", "motion sensor id 00000013: ok", "screen turned upside down", "screen turned upright", "asked to stop",
+    full = ["touch check 0000005a", "motion sensor id 00000013: ok, try 3", "screen turned upside down", "screen turned upright", "asked to stop",
             ready, "storage: saved copy", left]
     # Runs in one group follow each other on the same storage chip, as after switching off and on.
     groups = [

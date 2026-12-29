@@ -22,12 +22,13 @@ watchdog. `kernel` replaces the spare copy of the working OS; `install` puts it 
 | Part | State |
 | --- | --- |
 | Screen, touch, opening apps, the report screen | seen working on the frame |
-| Turning over, power button, watchdog, crash screen | only tested in the emulator, against a model of the chips |
-| Storage | saves scores and settings. Only tested in the emulator |
+| Turning over | did not work on the frame: the motion sensor missed its first question. Now asks again; not yet tried there |
+| Power button, watchdog, crash screen | only tested in the emulator, against a model of the chips |
+| Storage | saves scores and settings. Saving seen on the frame; reading them back there not yet |
 | Clock | the last time saved, or when the image was built if later. Loses the time spent switched off |
 | USB | none, so no bridge: Weather and Code show "not connected" |
 | Wi-Fi | none. The chip is a Rockchip RK915: needs the maker's firmware, an SDIO driver, WPA and TCP/IP |
-| Other three cores, processor speed | not used; it runs at whatever speed U-Boot leaves |
+| Other three cores, processor speed | not used; it runs at the 599 MHz U-Boot leaves, where Linux uses 1008 |
 
 The emulator proves our logic, not the maker's hardware. `os/kernel/model.c` is written from
 the same reading of the maker's code as the drivers, so a misreading would pass in both.

@@ -164,7 +164,10 @@ static void i2c_wr(uint32_t a, uint32_t v) {
         for (uint32_t i = 0; i < v; i++) sent[sent_n++] = (uint8_t)(i2c[0x100 / 4 + i / 4] >> i % 4 * 8);
         NEED(!(sent[0] & 1));
         if ((TEST == 1 && sent[0] == 0x80) || (sent[0] != 0x80 && sent[0] != 0x4c)) due[6] = now_us();
-        else later(2, (int)v);
+        else {
+            static int deaf; // the motion sensor misses the first two questions, as on the frame
+            if (sent[0] != 0x4c || ++deaf > 2) later(2, (int)v);
+        }
     }
     if (a == 0x14) {
         NEED(open_ && !(i2c[0] & 8) && (i2c[0] >> 1 & 3) == 1 && v && v <= 32 && i2c[2] >> 24 == 1 && i2c[2] & 1 && !i2c[3]);

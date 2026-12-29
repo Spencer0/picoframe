@@ -19,6 +19,7 @@ void test_web(const char *dir, uint64_t now);
 void test_hub(const char *dir, uint64_t now);
 void test_hue(const char *dir, uint64_t now);
 void test_weather(const char *dir, uint64_t now);
+void test_news(const char *dir, uint64_t now);
 
 void plat_clock(Clock *c) { *c = fake; }
 void plat_log(const char *s) { puts(s); }
@@ -133,6 +134,7 @@ int main(int argc, char **argv) {
 
     test_net();
     uint64_t now = 1000000;
+    saver_which(SAVER_OFF); // hours pass in here without a touch
     app_start(HOME, now);
     CHECK(app_draw(now) == 1);
     CHECK(app_draw(now) == 0); // nothing changed, nothing drawn
@@ -345,7 +347,7 @@ int main(int argc, char **argv) {
     app_draw(now);
     CHECK(memcmp(pic[0], gfx_px, W * H * 4));
 
-    net_on = 1, test_weather(dir, now), net_on = 0;
+    net_on = 1, test_weather(dir, now), test_news(dir, now), net_on = looks = 0;
     app_start(MONITOR, now);
     for (int i = 0; i < 90; i++) app_draw(now += 500000);
     CHECK(app_draw(now + 1000) == 0);

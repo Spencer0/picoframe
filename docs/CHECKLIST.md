@@ -61,6 +61,7 @@ Done on 29 Dec 2026. What is left needs hands on the frame.
 - [x] Lights: brightness, eight colors, and the scenes Read, Relax and Rest. No other whites, on request
 - [x] Draw: eight colors, three widths and an eraser. The drawing lasts until a restart
 - [x] Weather and summer time without the PC, straight from Open-Meteo
+- [x] Screensavers: time and weather, or headlines read by a news anchor. Picked in Settings
 - [ ] Pick the place for the weather on the frame itself
 - [ ] More games, photo slideshow, night mode
 - [x] Settings: a smooth picture without tearing, or the quickest answer to a touch

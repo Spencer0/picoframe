@@ -559,6 +559,7 @@ static __attribute__((noreturn)) void run(void) {
         int answer = urgent;
         urgent = 0;
         uint64_t t = now_us();
+        uint64_t shown_at = t;
         int drew = app_draw(t);
         uint32_t took = (uint32_t)(now_us() - t);
         if (!drew) wait_frame(0);
@@ -567,6 +568,8 @@ static __attribute__((noreturn)) void run(void) {
             if (log_shown) continue;
             t = now_us();
             gfx_copy(live, flipped);
+            // The screensaver moves in several places: all of them in the same frame, so that nothing stutters.
+            for (int i = 0; i < 6 && saver_on() && app_draw(shown_at); i++) gfx_copy(live, flipped);
             dsb();
             uint64_t end = now_us();
             pictures++, draw_us += took, copy_us += (uint32_t)(end - t);

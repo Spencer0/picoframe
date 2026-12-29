@@ -373,11 +373,31 @@ static const char *next_change(char *out) { // "Rain at 2 PM", or the high and l
     return out;
 }
 
+static int current(void) { // a forecast worth showing
+    load();
+    return w.valid && (place.lat[0] ? hours_old() <= 6 : plat_utc() <= (uint32_t)w.when + 6 * 3600);
+}
+
+void weather_row(int cx, int y) { // for the screensaver: one line, y is its middle
+    if (!current()) return;
+    char s[40], then[24], *p = s;
+    for (const char *t = words(w.code, w.day); *t;) *p++ = *t++;
+    *p = 0;
+    const char *next = next_change(then);
+    char deg[8];
+    temp(deg, w.now);
+    int say = gfx_text_w(F_DATE, s), more = next ? gfx_text_w(F_UI, next) : 0, wide = 130 + gfx_text_w(F_TITLE, deg) + 60 + (say > more ? say : more);
+    int x = cx - wide / 2;
+    weather_icon(x + 52, y, 0.85f, w.code, w.day);
+    x = temp_text(F_TITLE, x + 130, y + gfx_cap(F_TITLE) / 2, LEFT, w.now) + 34;
+    gfx_text(F_DATE, x, next ? y - 2 : y + gfx_cap(F_DATE) / 2, LEFT, s, 0xffffff, 255);
+    if (next) gfx_text(F_UI, x, y + 42, LEFT, next, 0xffffff, 200);
+}
+
 // The card's color and picture. 0 if there is no forecast worth showing: then it looks like the others.
 int weather_card(int x, int y, int cw, int ch, int in, int alpha) {
     load();
-    uint32_t t = plat_utc();
-    if (!w.valid || (place.lat[0] ? hours_old() > 6 : t > (uint32_t)w.when + 6 * 3600)) return 0;
+    if (!current()) return 0;
     int c = w.code, snow = (c >= 71 && c <= 77) || c == 85 || c == 86;
     uint32_t sky = c >= 95 ? 0x45456e : snow ? 0x6f8fae : c >= 51 ? 0x3c6089 : c >= 3 ? 0x5b7590 : c == 2 ? 0x3b8fcb : 0x1f8fe3;
     if (!w.day) sky = c >= 3 ? 0x2f3d59 : 0x202c63;

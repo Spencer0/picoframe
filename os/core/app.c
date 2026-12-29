@@ -125,10 +125,12 @@ void app_start(int which, uint64_t now) {
     cur = which;
     next = -1;
     force = 1;
+    saver_awake(now);
     apps[cur]->open(now);
 }
 
 void app_touch(int type, int x, int y, uint64_t now) {
+    if (saver_touch(type, now)) return;
     // The home corner works in every app, so no app can trap you.
     if (cur != HOME) {
         int in = hits(x, y, 0, 0, 136, 136);
@@ -150,12 +152,15 @@ void app_touch(int type, int x, int y, uint64_t now) {
 
 int app_draw(uint64_t now) {
     hub_poll(now, cur == CODE);
-    hue_poll(now, cur == HUE);
-    weather_poll(now, cur == WEATHER || cur == HOME || cur == CLOCK);
+    hue_poll(now, cur == HUE && !saver_on());
+    weather_poll(now, saver_on() || cur == WEATHER || cur == HOME || cur == CLOCK);
     if (next >= 0) app_start(next, now);
+    // Not over the clock, which is there to be looked at, nor while typing a password or waiting for Claude.
+    saver_poll(now, cur != CLOCK && !app_secret() && !(cur == CODE && hub_busy()));
     int f = force;
     gfx_clip(0, 0, W, H);
     force = 0;
+    if (saver_on()) return corner = 0, saver_draw(now, f);
     if (corner && !f) { // show the pressed home button at once, and the rest one frame later
         gfx_clip(0, 0, 136, 136);
         f = force = 1;

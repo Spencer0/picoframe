@@ -3,6 +3,7 @@
 #pragma once
 #include <stdint.h>
 
+int hub_busy(void);                // 1 while Claude works on something, or a new version comes in
 int hub_ready(void);               // 1 if there is a key to GitHub
 void hub_key(const char *key);     // a new one; "" forgets it
 void hub_repo(const char *name);   // owner/name

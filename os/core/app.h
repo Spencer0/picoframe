@@ -31,6 +31,7 @@ int weather_news(void); // another number after each change
 int weather_card(int x, int y, int w, int h, int in, int alpha); // on the home screen. 0 if there is nothing to show
 void weather_poll(uint64_t now, int calm);
 void code_line(const char *line);
+void weather_row(int cx, int y);
 void weather_icon(float cx, float cy, float s, int code, int day);
 int app_turned(void); // 1 if it was upside down last time, for the first picture
 int app_tilt(int up, uint64_t now); // up: -1000 to 1000, gravity along the screen. 1 when upside down
@@ -58,6 +59,21 @@ int hits(int x, int y, int rx, int ry, int rw, int rh);
 char *put_num(char *s, unsigned v, int min_digits); // returns the end
 void sky(int minute_of_day, uint32_t *top, uint32_t *bottom);
 
+// The screensaver. It lies over the app that is open.
+enum { SAVER_OFF, SAVER_WEATHER, SAVER_NEWS, SAVERS };
+int saver_which(int to);   // -1 only asks
+int saver_minutes(int to); // without a touch, until it starts. 0 only asks
+int saver_on(void);
+void saver_show(uint64_t now);
+void saver_awake(uint64_t now); // as if touched
+void saver_poll(uint64_t now, int allowed);
+int saver_touch(int type, uint64_t now); // 1 if the touch was for the saver
+int saver_draw(uint64_t now, int force);
+void news_open(uint64_t now);
+int news_draw(uint64_t now, int force);
+void news_anchor(float cx, float cy, float s, int mouth, int blink, float hx, float hy);
+
+void web_lost(void); // before http_get, when the Web app does not show
 int web_busy(void); // still loading or rolling
 void web_go(const char *url);
 void web_show(const char *html, int n);

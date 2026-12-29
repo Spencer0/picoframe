@@ -1,12 +1,15 @@
-// Settings: how touches reach the screen, joining a Wi-Fi network, and which apps are on the home screen.
+// Settings: how touches reach the screen, joining a Wi-Fi network, which apps are on the home screen, and the screensaver.
 #include "app.h"
 #include "gfx.h"
 #include "plat.h"
 
 enum { MAX = 32, ROW_H = 68, LIST_Y = 376, LIST_H = H - LIST_Y - 28, SW_X = 1090, SW_Y = 166, LOOK_X = 980, LOOK_Y = 294 };
-enum { NOTHING = -1, SWITCH = -2, LOOK = -3, TAB_WIFI = -4, TAB_APPS = -5, CARD = 1000 }; // CARD + i: the switch of an app
+enum { NOTHING = -1, SWITCH = -2, LOOK = -3, TAB_WIFI = -4, TAB_APPS = -5, TAB_SAVER = -6, SHOW = -7, CARD = 1000, SAVER = 2000, WAIT = 3000 }; // CARD + i: the switch of an app
 enum { TAB_X = 740, TAB_Y = 28, TAB_W = 250, TAB_H = 76, APP_Y = 140, APP_W = 590, APP_H = 84, APP_STEP = 96 };
-static int apps_page;
+enum { WIFI, APP_LIST, SAVER_PAGE };
+enum { SV_Y = 146, SV_W = 386, SV_H = 330, SV_STEP = 407, WAIT_Y = 584, WAIT_W = 190, WAIT_STEP = 206 };
+static const int waits[4] = {1, 5, 15, 30}; // minutes
+static int page;
 static Net nets[MAX];
 static int count, scroll, held = NOTHING, drag_y, drag_scroll, moved;
 static int top = H, bottom; // the strip to draw again: a whole screen takes 36 ms, a row 5
@@ -63,7 +66,7 @@ static void redo(int from, int to) {
 
 static void redo_at(int what) {
     int y = LIST_Y + what * ROW_H - scroll;
-    if (what == TAB_WIFI || what == TAB_APPS) redo(0, H);
+    if (what <= TAB_WIFI || what >= SAVER) redo(what <= TAB_WIFI && what >= TAB_SAVER ? 0 : SV_Y, H);
     else if (what >= CARD) redo(APP_Y + (what - CARD) / 2 * APP_STEP, APP_Y + (what - CARD) / 2 * APP_STEP + APP_H);
     else if (what == SWITCH) redo(136, 252);
     else if (what == LOOK) redo(290, 362);
@@ -74,7 +77,7 @@ static void open(uint64_t now) {
     stop_asking();
     forget_until = 0;
     held = NOTHING;
-    scroll = moved = apps_page = 0;
+    scroll = moved = page = 0;
     state = plat_wifi(1);
     look_at = now + 300000;
 }
@@ -82,8 +85,13 @@ static void open(uint64_t now) {
 static int most(void) { return count * ROW_H > LIST_H ? count * ROW_H - LIST_H : 0; }
 
 static int at(int x, int y) {
-    if (hits(x, y, TAB_X, 0, 2 * TAB_W, 130)) return x < TAB_X + TAB_W ? TAB_WIFI : TAB_APPS;
-    if (apps_page) {
+    if (hits(x, y, TAB_X - TAB_W, 0, 3 * TAB_W, 130)) return x < TAB_X ? TAB_SAVER : x < TAB_X + TAB_W ? TAB_WIFI : TAB_APPS;
+    if (page == SAVER_PAGE) {
+        for (int i = 0; i < SAVERS; i++) if (hits(x, y, 40 + i * SV_STEP, SV_Y, SV_W, SV_H)) return SAVER + i;
+        for (int i = 0; i < 4; i++) if (hits(x, y, 40 + i * WAIT_STEP, WAIT_Y, WAIT_W, 76)) return WAIT + i;
+        return hits(x, y, 980, WAIT_Y, 260, 76) ? SHOW : NOTHING;
+    }
+    if (page) {
         const char *name;
         uint32_t color;
         int k = (y - APP_Y) / APP_STEP * 2 + (x >= W / 2);
@@ -107,7 +115,7 @@ static void touch(int type, int x, int y, uint64_t now) {
         return;
     }
     if (type == DOWN) held = at(x, y), drag_y = y, drag_scroll = scroll, moved = 0, redo_at(held);
-    if (type == MOVE && !apps_page && drag_y >= LIST_Y && (moved || y - drag_y > 16 || drag_y - y > 16)) {
+    if (type == MOVE && !page && drag_y >= LIST_Y && (moved || y - drag_y > 16 || drag_y - y > 16)) {
         moved = 1, held = NOTHING;
         scroll = drag_scroll + drag_y - y;
         if (scroll > most()) scroll = most();
@@ -116,7 +124,10 @@ static void touch(int type, int x, int y, uint64_t now) {
     }
     if (type != UP) return;
     if (held != NOTHING && held == at(x, y)) {
-        if (held == TAB_WIFI || held == TAB_APPS) apps_page = held == TAB_APPS;
+        if (held <= TAB_WIFI && held >= TAB_SAVER) page = held == TAB_SAVER ? SAVER_PAGE : held == TAB_APPS;
+        else if (held == SHOW) saver_show(now);
+        else if (held >= WAIT) saver_minutes(waits[held - WAIT]);
+        else if (held >= SAVER) saver_which(held - SAVER);
         else if (held >= CARD) {
             const char *name;
             uint32_t color;
@@ -174,11 +185,11 @@ static void toggle(int x, int y, int on) {
 static void draw_top(void) {
     draw_home_button(255, 0);
     gfx_text(F_DATE, 150, 88, LEFT, "Settings", 0xffffff, 255);
-    gfx_round(TAB_X, TAB_Y, 2 * TAB_W, TAB_H, 24, 0xffffff, 24);
-    for (int i = 0; i < 2; i++) {
-        int on = i == apps_page;
-        if (on || held == TAB_WIFI - i) gfx_round(TAB_X + i * TAB_W, TAB_Y, TAB_W, TAB_H, 24, on ? 0x3d5afe : 0xffffff, on ? 255 : 60);
-        gfx_text(F_UI, TAB_X + i * TAB_W + TAB_W / 2, TAB_Y + 50, CENTER, i ? "Apps" : "Wi-Fi", 0xffffff, 255);
+    gfx_round(TAB_X - TAB_W, TAB_Y, 3 * TAB_W, TAB_H, 24, 0xffffff, 24);
+    for (int i = -1; i < 2; i++) {
+        int on = i == (page == SAVER_PAGE ? -1 : page);
+        if (on || held == (i < 0 ? TAB_SAVER : TAB_WIFI - i)) gfx_round(TAB_X + i * TAB_W, TAB_Y, TAB_W, TAB_H, 24, on ? 0x3d5afe : 0xffffff, on ? 255 : 60);
+        gfx_text(F_UI, TAB_X + i * TAB_W + TAB_W / 2, TAB_Y + 50, CENTER, i < 0 ? "Screensaver" : i ? "Apps" : "Wi-Fi", 0xffffff, 255);
     }
 }
 
@@ -197,12 +208,51 @@ static void draw_apps(void) {
     gfx_text(F_UI, 50, 772, LEFT, plat_kept(), 0xb9bfe0, 255);
 }
 
+static void draw_saver(void) {
+    static const char *const names[SAVERS] = {"Off", "Weather and time", "Today's headlines"};
+    int which = saver_which(-1);
+    for (int i = 0; i < SAVERS; i++) {
+        int x = 40 + i * SV_STEP, cx = x + SV_W / 2, l = gfx_left, t = gfx_top, r = gfx_right, b = gfx_bottom;
+        gfx_round(x, SV_Y, SV_W, SV_H, 32, i == which ? 0x3d5afe : 0xffffff, i == which ? 255 : held == SAVER + i ? 60 : 24);
+        gfx_round(x + 14, SV_Y + 14, SV_W - 28, 230, 22, i == 0 ? 0x05070d : i == 1 ? 0x235c93 : 0x1b57a0, 255);
+        gfx_text(F_UI, cx, SV_Y + 298, CENTER, names[i], 0xffffff, 255);
+        if (i == 0) gfx_text(F_UI, cx, SV_Y + 138, CENTER, "Stays as it is", 0xb9bfe0, 160);
+        if (i == 1) {
+            Clock c;
+            plat_clock(&c);
+            char s[12], *p = put_num(s, (c.hour + 11) % 12 + 1, 1);
+            *p++ = ':', put_num(p, c.min, 2);
+            gfx_text(F_TITLE, cx, SV_Y + 126, CENTER, s, 0xffffff, 255);
+            weather_icon(cx, SV_Y + 188, 0.55f, 2, 1);
+        }
+        if (i == 2) { // the anchor behind the desk
+            gfx_clip(l, t, r, b < SV_Y + 206 ? b : SV_Y + 206);
+            news_anchor(cx, SV_Y + 106, 0.6f, 4, 0, 0, 0);
+            gfx_clip(l, t, r, b);
+            gfx_fill(x + 14, SV_Y + 198, SV_W - 28, 24, 0xd23b46, 255);
+        }
+    }
+    int off = which == SAVER_OFF;
+    gfx_text(F_UI, 50, WAIT_Y - 26, LEFT, "Starts when nobody has touched the screen for", 0xb9bfe0, off ? 100 : 255);
+    for (int i = 0; i < 4; i++) {
+        int x = 40 + i * WAIT_STEP, on = saver_minutes(0) == waits[i] && !off;
+        char s[12], *p = put_num(s, (unsigned)waits[i], 1);
+        for (const char *m = " min"; (*p++ = *m++);) {}
+        gfx_round(x, WAIT_Y, WAIT_W, 76, 24, on ? 0x3d5afe : 0xffffff, on ? 255 : held == WAIT + i ? 80 : 24);
+        gfx_text(F_UI, x + WAIT_W / 2, WAIT_Y + 50, CENTER, s, 0xffffff, off ? 100 : 255);
+    }
+    gfx_round(980, WAIT_Y, 260, 76, 24, 0xffffff, held == SHOW ? 90 : 34);
+    gfx_text(F_UI, 1110, WAIT_Y + 50, CENTER, "Show it now", 0xffffff, off ? 100 : 255);
+    gfx_text(F_UI, 50, 722, LEFT, "A touch brings back what was open. It does not start over the Clock app.", 0xb9bfe0, 255);
+    gfx_text(F_UI, 50, 764, LEFT, "Headlines: Google News, BBC News, NPR and Hacker News.", 0xb9bfe0, 255);
+}
+
 static int draw(uint64_t now, int force) {
     if (asking[0]) return draw_asking(now, force);
     if (forget_until && now >= forget_until) forget_until = 0, redo(LIST_Y, H);
     static const char *said;
-    if (apps_page && said != plat_kept()) said = plat_kept(), redo(740, H);
-    if (now >= look_at && !apps_page && held == NOTHING && !moved) { // the list holds still under a finger
+    if (page == APP_LIST && said != plat_kept()) said = plat_kept(), redo(740, H);
+    if (now >= look_at && !page && held == NOTHING && !moved) { // the list holds still under a finger
         static Net fresh[MAX];
         look_at = now + 300000;
         __builtin_memset(fresh, 0, sizeof fresh);
@@ -222,7 +272,7 @@ static int draw(uint64_t now, int force) {
     if (!force) gfx_clip(0, top, W, bottom > H ? H : bottom);
     top = H, bottom = 0;
     gfx_gradient(0x161c2a, 0x0c1018);
-    if (apps_page) return draw_top(), draw_apps(), 1;
+    if (page) return draw_top(), page == SAVER_PAGE ? draw_saver() : draw_apps(), 1;
     if (count) for (int i = scroll / ROW_H; i < count && i * ROW_H - scroll < LIST_H; i++) {
         int y = LIST_Y + i * ROW_H - scroll, ours = same(nets[i].name, mine), kind = nets[i].kind;
         if (y + ROW_H <= gfx_top || y >= gfx_bottom) continue;

@@ -55,6 +55,7 @@ static void load(void) {
 }
 
 int hub_ready(void) { return load(), us.key[0] != 0; }
+int hub_busy(void) { return working || pending[0] || build || doing == FETCHING; }
 const char *hub_repo_name(void) { return load(), us.repo; }
 
 void hub_key(const char *key) {

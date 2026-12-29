@@ -456,7 +456,9 @@ static void show_problem(const char *why) {
     dirty = bar_dirty = 1;
 }
 
+static int lost;
 static void load(const char *to, int at) { // at: how far down
+    lost = 0;
     static char next[512];
     copy(next, to, sizeof next); // it may point into the page
     copy(url, next, sizeof url);
@@ -718,7 +720,17 @@ static void open(uint64_t now) {
     if (!url[0]) load(favorites[0].url, 0);
 }
 
+// Something else is about to be fetched into the place where a very large page still lies: load it again later.
+static int lost_at;
+
+void web_lost(void) {
+    if (src != http_body || !src_n || lost) return;
+    lost = 1, lost_at = scroll;
+    begin_page("", 0, 0, 0);
+}
+
 static int draw(uint64_t now, int force) {
+    if (lost) lost = 0, load(url, lost_at);
     static uint64_t last, stripe;
     static int was_fetch;
     if (fetch && !was_fetch) began = now;

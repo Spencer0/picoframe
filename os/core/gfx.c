@@ -94,6 +94,10 @@ void gfx_line(float x0, float y0, float x1, float y1, float width, uint32_t c, i
     float r = width / 2, dx = x1 - x0, dy = y1 - y0, len = dx * dx + dy * dy;
     int ax = (int)((x0 < x1 ? x0 : x1) - r - 1), bx = (int)((x0 > x1 ? x0 : x1) + r + 2);
     int ay = (int)((y0 < y1 ? y0 : y1) - r - 1), by = (int)((y0 > y1 ? y0 : y1) + r + 2);
+    if (ax < gfx_left) ax = gfx_left;
+    if (ay < gfx_top) ay = gfx_top;
+    if (bx > gfx_right) bx = gfx_right;
+    if (by > gfx_bottom) by = gfx_bottom;
     for (int x = ax; x < bx; x++)
         for (int y = ay; y < by; y++) {
             float px = x + 0.5f - x0, py = y + 0.5f - y0, t = len > 0 ? (px * dx + py * dy) / len : 0;

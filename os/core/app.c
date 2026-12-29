@@ -64,6 +64,7 @@ int app_tilt(int up, uint64_t now) {
 }
 
 void app_switch(int which) { next = which; }
+int app_current(void) { return cur; }
 
 void app_start(int which, uint64_t now) {
     cur = which;

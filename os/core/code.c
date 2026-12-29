@@ -59,7 +59,8 @@ static void set_status(const char *s) {
     status[i] = 0;
 }
 
-// From the bridge: "AB text" busy, "AI text" idle, "AT text" agent, "AK text" tool, "AE text" error.
+// From the bridge: "AB text" busy, "AI text" idle, "AT text" agent, "AK text" tool, "AE text" error,
+// and after a restart "AC" to begin again and "AU text" for what the person had asked.
 void code_line(const char *s) {
     char k = *s++;
     if (*s == ' ') s++;
@@ -67,7 +68,8 @@ void code_line(const char *s) {
         busy = k == 'B';
         set_status(s);
         dirty = 1;
-    } else if (k == 'T' || k == 'K' || k == 'E') push(k, s);
+    } else if (k == 'C') nlines = scroll = 0, dirty = 1;
+    else if (k == 'T' || k == 'K' || k == 'E' || k == 'U') push(k, s);
 }
 
 static void key(int x, int row, int w, int code) { keys[nkeys++] = (Key){x, KB_Y + row * KB_H, w, code}; }
@@ -107,14 +109,34 @@ static void send(void) {
     set_status("Sending");
 }
 
+// Typing changes little, so only that is drawn: one area at a time, the first at once.
+static struct { int x, y, w, h; } areas[6];
+static int nareas;
+
+static void redo(int x, int y, int w, int h) {
+    if (nareas == 6) dirty = 1;
+    else areas[nareas].x = x, areas[nareas].y = y, areas[nareas].w = w, areas[nareas++].h = h;
+}
+
+static void redo_key(int code) {
+    layout();
+    for (int i = 0; i < nkeys; i++) if (keys[i].code == code) redo(keys[i].x, keys[i].y, keys[i].w, KB_H);
+}
+
 static void press(int code) {
-    if (code >= 32 && len < TEXT_MAX) {
-        text[len++] = (char)code;
+    if (code >= 32 || code == K_BACK) {
+        if (code == K_BACK) len -= len > 0;
+        else if (len < TEXT_MAX) text[len++] = (char)code;
         text[len] = 0;
-        if (shift) shift = 0;
-    } else if (code == K_BACK && len) text[--len] = 0;
-    else if (code == K_SHIFT) shift = !shift;
-    else if (code == K_SYM) sym = !sym;
+        redo(24, box_y(), W - 48, 62);
+        if (code != K_BACK && shift) shift = 0, redo_key(K_SHIFT);
+        return;
+    }
+    if (code == K_SHIFT) {
+        shift = !shift;
+        return;
+    }
+    if (code == K_SYM) sym = !sym;
     else if (code == K_HIDE) keyboard = 0;
     else if (code == K_SEND) send();
     dirty = 1;
@@ -142,7 +164,7 @@ static void touch(int type, int x, int y, uint64_t now) {
             layout();
             for (int i = 0; i < nkeys; i++)
                 if (hits(x, y, keys[i].x, keys[i].y, keys[i].w, KB_H)) held = keys[i].code;
-            if (held >= 0) press(held);
+            if (held >= 0) press(held), redo_key(held);
             if (!keyboard) held = -1;
             repeat_at = now + 450000;
         } else if (hits(x, y, 1060, 20, 200, 90)) down_btn = 1;
@@ -176,9 +198,12 @@ static void touch(int type, int x, int y, uint64_t now) {
                 set_status("");
             }
         }
-        held = -1;
+        if (held >= 0) {
+            int was = held;
+            held = -1;
+            redo_key(was);
+        } else dirty = 1;
         dragging = down_btn = 0;
-        dirty = 1;
     }
 }
 
@@ -212,7 +237,13 @@ static int draw(uint64_t now, int force) {
             set_status("");
         }
     }
-    if (!force && !dirty) return 0;
+    if (force || dirty) nareas = 0;
+    else if (!nareas) return 0;
+    else {
+        gfx_clip(areas[0].x, areas[0].y, areas[0].x + areas[0].w, areas[0].y + areas[0].h);
+        nareas--;
+        for (int i = 0; i < nareas; i++) areas[i] = areas[i + 1];
+    }
     dirty = 0;
 
     gfx_gradient(0x1a1428, 0x100c1a);

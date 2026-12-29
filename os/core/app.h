@@ -16,6 +16,7 @@ extern const char *const app_names[APPS]; // for the command line
 
 void app_start(int which, uint64_t now);
 void app_switch(int which);
+int app_current(void);
 void app_touch(int type, int x, int y, uint64_t now);
 void app_line(const char *line); // one line of text from the PC bridge
 void weather_line(const char *line);

@@ -22,7 +22,7 @@ if p == "junk": print("not json"); out({"type": "assistant"})
 say({"type": "text", "text": "Hi \u2014 " + p + "\nresumed " + str("--resume" in sys.argv)})
 say({"type": "tool_use", "name": "Write", "input": {"file_path": "C:/x/game.html"}})
 leak = [k for k in os.environ if k.upper().startswith(("CLAUDE", "ANTHROPIC"))]
-say({"type": "text", "text": "leak %d restricted %s" % (len(leak), "--restricted" in sys.argv)})
+say({"type": "text", "text": "leak %d guided %s" % (len(leak), any("Guide for Claude" in a for a in sys.argv) and "Bash(*xrock*)" in sys.argv)})
 out({"type": "result", "is_error": False, "session_id": "s1"})
 '''
 
@@ -38,7 +38,6 @@ check.bad = 0
 def main():
     os.environ["CLAUDE_TEST_LEAK"] = "1"
     d = tempfile.mkdtemp()
-    b.WORK = os.path.join(d, "work")
     fake = os.path.join(d, "fake.py")
     with open(fake, "w") as f:
         f.write(FAKE)
@@ -73,7 +72,7 @@ def main():
         return got
     r = ask("ASK build it")
     check("reply, tool and status", "AT Hi - build it" in r and "AK Write game.html" in r and "AB Writing" in r)
-    check("session settings do not leak", "AT leak 0 restricted True" in r)
+    check("session settings do not leak", "AT leak 0 guided True" in r)
     check("first ask starts fresh", "AT resumed False" in r)
     check("second ask continues", "AT resumed True" in ask("ASK more"))
     check("bad agent output is skipped", "AT Hi - junk" in ask("ASK junk"))
@@ -82,6 +81,11 @@ def main():
     threading.Timer(1, lambda: c.sendall(b"STOP\n")).start()
     t = time.time()
     check("stop works", "AE Stopped." in ask("ASK slow") and time.time() - t < 6)
+    c.sendall(b"HIST\n")
+    back = [f.readline().strip()]
+    while back[-1] != "AE Stopped.":
+        back.append(f.readline().strip())
+    check("a restarted frame gets the chat back", back[:3] == ["AC", "AU build it", "AT Hi - build it"] and "AU more" in back)
     c.sendall(b"NEW\n")
     check("new chat forgets the old one", "AT resumed False" in ask("ASK again"))
 

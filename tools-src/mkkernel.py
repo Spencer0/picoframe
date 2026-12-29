@@ -5,7 +5,10 @@
                                            from memory: nothing is written to the frame
   python -I tools-src/mkkernel.py test     run it in the Android SDK's emulator, against
                                            os/kernel/model.c, which plays the frame's chips
-Pictures and logs go to a folder for each test in build/kernel/.
+  python -I tools-src/mkkernel.py shot     the frame's screen, to build/shot.png
+  python -I tools-src/mkkernel.py log      what our kernel has noted since it started
+  python -I tools-src/mkkernel.py touch X Y    press the screen there (1280 x 800)
+Pictures and logs of tests go to a folder for each test in build/kernel/.
 """
 import datetime
 import glob
@@ -72,9 +75,27 @@ def image():
     print("build/kernel.img: kernel %.2f MB (the maker's Linux is 6.8), md5 %s" % (len(k) / 1e6, hashlib.md5(img).hexdigest()))
 
 
+ADB = os.path.join(SDK, "platform-tools", "adb.exe")
+
+
+def ask(*what):
+    r = subprocess.run([ADB, "-s", "picoframe", *what], stdin=subprocess.DEVNULL, capture_output=True, timeout=20)
+    if r.returncode:
+        sys.exit("Our kernel does not answer: " + r.stderr.decode("utf-8", "replace").strip())
+    return r.stdout
+
+
+def shot():
+    from PIL import Image
+    raw = ask("exec-out", "shot")
+    out = os.path.join(ROOT, "build", "shot.png")
+    Image.frombytes("RGB", (800, 1280), raw, "raw", "BGRX").transpose(Image.ROTATE_270).save(out)
+    print(out)
+
+
 def try_it():
     image()
-    adb = os.path.join(SDK, "platform-tools", "adb.exe")
+    adb = ADB
 
     def ours():
         r = subprocess.run([adb, "devices"], stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=20)
@@ -230,4 +251,12 @@ def test():
 
 
 os.makedirs(OUT, exist_ok=True)
-{"test": test, "try": try_it}.get("".join(sys.argv[1:]), image)()
+what = sys.argv[1] if sys.argv[1:] else ""
+if what == "log":
+    print(ask("shell", "log").decode("ascii", "replace"))
+elif what == "touch" and len(sys.argv) == 4:
+    print(ask("shell", "touch %d %d" % (int(sys.argv[2]), int(sys.argv[3]))).decode().strip())
+elif what in ("", "test", "try", "shot"):
+    {"": image, "test": test, "try": try_it, "shot": shot}[what]()
+else:
+    sys.exit(__doc__)

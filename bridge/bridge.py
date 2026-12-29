@@ -8,10 +8,12 @@ The frame connects through the USB cable (adb reverse) to a port that only this
 PC can reach. It must first send a random key that is put on the frame over adb,
 so web pages and other programs cannot talk to the agent.
 
-The agent may only read and write files inside workspace/. It cannot run
-commands, open web pages or see the rest of the PC. Settings go in
+The agent may change this whole project, run commands and use the web, so that it can
+rebuild the frame's system while you talk to it. docs/AGENT.md tells it how. Your own
+Claude Code settings and FORBIDDEN below still hold it back. Settings go in
 bridge/config.json: {"place": "Los Angeles"}
 """
+import collections
 import glob
 import json
 import os
@@ -29,7 +31,7 @@ import urllib.parse
 import urllib.request
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-WORK = os.path.join(ROOT, "workspace")
+GUIDE = os.path.join(ROOT, "docs", "AGENT.md")
 CONFIG = os.path.join(ROOT, "bridge", "config.json")
 ADB = os.path.join(os.environ.get("LOCALAPPDATA", ""), "Android", "Sdk", "platform-tools", "adb.exe")
 KEY_PATH = "/data/local/tmp/fr/bridge.key"
@@ -37,6 +39,13 @@ SIM_KEY = os.path.join(ROOT, "build", "sim", "bridge.key")
 PORT, SIM_PORT = 7777, 7778
 WEATHER_EVERY = 15 * 60
 MAX_ASK = 1000
+TOOLS = "Bash,PowerShell,Read,Edit,Write,Glob,Grep,WebSearch,WebFetch"
+# What could leave the frame unable to start, or lose the only backup. A safety net, not a wall:
+# a program that the agent writes itself is not looked into.
+FORBIDDEN = ["%s(%s)" % (tool, what) for tool in ("Bash", "PowerShell") for what in (
+    "*xrock*", "*fr.ps1 keep*", "*fr.ps1 logo*", "*fr.ps1 frameo*", "*fr.ps1 stock*", "*/dev/block*", "*reboot bootloader*",
+    "*reboot loader*", "*git push*", "*git clean*", "*git reset --hard*")] + [
+    "Edit(/firmware-backup/**)", "Write(/firmware-backup/**)"]
 QUIET = getattr(subprocess, "CREATE_NO_WINDOW", 0)
 
 
@@ -132,12 +141,19 @@ class Agent:
         self.proc = self.session = None
         self.stopped = False
         self.lock = threading.Lock()
+        self.said = collections.deque(maxlen=200)  # for a frame that restarted
 
     def text(self, kind, s):
         for line in s.split("\n"):
             line = ascii_text(line)
             for i in range(0, max(len(line), 1), 1000):
-                self.send("A%s %s" % (kind, line[i:i + 1000]))
+                self.said.append("A%s %s" % (kind, line[i:i + 1000]))
+                self.send(self.said[-1])
+
+    def replay(self, send):
+        send("AC")
+        for line in list(self.said):
+            send(line)
 
     def ask(self, prompt):
         with self.lock:
@@ -148,17 +164,17 @@ class Agent:
                 self.text("E", "Claude Code is not installed on the PC.")
                 self.send("AI Ready")
                 return
-            args = exe + ["-p", "--output-format", "stream-json", "--verbose", "--restricted",
-                          "--tools", "Read,Edit,Write,Glob,Grep", "--permission-mode", "acceptEdits",
-                          "--strict-mcp-config", "--setting-sources", "", "--append-system-prompt",
-                          "Replies show on a small screen in a plain font: keep them short, with no markdown tables. "
-                          "You can read and write files in this folder but cannot run anything."]
+            with open(GUIDE, encoding="utf-8") as f:
+                guide = f.read()
+            args = exe + ["-p", "--output-format", "stream-json", "--verbose", "--tools", TOOLS, "--allowedTools", TOOLS,
+                          "--disallowedTools", *FORBIDDEN, "--permission-mode", "acceptEdits", "--strict-mcp-config",
+                          "--setting-sources", "user", "--append-system-prompt", guide]
             if self.session:
                 args += ["--resume", self.session]
-            os.makedirs(WORK, exist_ok=True)
+            self.said.append("AU " + ascii_text(prompt))
             self.stopped = False
             self.errors = tempfile.TemporaryFile()
-            self.proc = subprocess.Popen(args, cwd=WORK, env=clean_env(), stdin=subprocess.PIPE,
+            self.proc = subprocess.Popen(args, cwd=ROOT, env=clean_env(), stdin=subprocess.PIPE,
                                          stdout=subprocess.PIPE, stderr=self.errors, creationflags=QUIET)
         self.send("AB Thinking")
         threading.Thread(target=self.follow, args=(self.proc, prompt), daemon=True).start()
@@ -194,9 +210,10 @@ class Agent:
                     self.text("T", b["text"].strip())
                 elif b["type"] == "tool_use":
                     i = b["input"]
-                    what = i.get("file_path") or i.get("path") or i.get("pattern") or ""
-                    self.text("K", "%s %s" % (b["name"], os.path.basename(str(what))))
-                    self.send("AB %s" % {"Write": "Writing", "Edit": "Editing"}.get(b["name"], "Reading"))
+                    what = os.path.basename(str(i.get("file_path") or i.get("path") or ""))
+                    what = what or i.get("description") or i.get("command") or i.get("pattern") or i.get("query") or i.get("url") or ""
+                    self.text("K", "%s %s" % (b["name"], " ".join(str(what).split())[:120]))
+                    self.send("AB %s" % {"Write": "Writing", "Edit": "Editing", "Bash": "Running", "PowerShell": "Running"}.get(b["name"], "Reading"))
         elif m.get("type") == "result":
             if m.get("is_error"):
                 why = str(m.get("result") or "The agent hit an error.")
@@ -217,6 +234,7 @@ class Agent:
     def new(self):
         self.stop()
         self.session = None
+        self.said.clear()
 
 
 # ---- the link to the frame -----------------------------------------------
@@ -300,6 +318,8 @@ def client(c, key, agent, state):
                 agent.ask(rest[:MAX_ASK])
             elif cmd == "STOP":
                 agent.stop()
+            elif cmd == "HIST":
+                agent.replay(out.put)
             elif cmd == "NEW":
                 agent.new()
     except OSError:
@@ -337,7 +357,7 @@ def main():
             f.write(key + "\n")
     else:
         threading.Thread(target=adb_loop, args=(key, state), daemon=True).start()
-    print("bridge running; agent files go in", WORK, flush=True)
+    print("bridge running; the agent works in", ROOT, flush=True)
     try:
         serve(SIM_PORT if sim else PORT, key, Agent(send), state)
     except OSError as e:

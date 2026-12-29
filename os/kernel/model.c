@@ -342,7 +342,8 @@ static void pc_heard(const uint32_t *m, const char *b) { // one whole message fr
         if (m[2] == 4) NEED(phase++ == 5);
     }
     if (is(m, "OPEN")) NEED(phase++ == 6 && is(b, "tcp:7777") && m[3] == 9), pc_msg("OKAY", 100, m[1], 0, 0);
-    if (is(m, "WRTE") && m[2] == 100) {
+    if (is(m, "WRTE") && m[2] == 100 && phase > 7) NEED(is(b, "HIST\n"));
+    else if (is(m, "WRTE") && m[2] == 100) {
         NEED(phase++ == 7 && is(b, "KEY abc\n"));
         static const char hi[] = "OK\nTM 1900000000 -3600\nAI Ready\n";
         pc_msg("WRTE", 100, m[1], hi, sizeof hi - 1);

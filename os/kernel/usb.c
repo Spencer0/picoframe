@@ -113,7 +113,7 @@ static void link_data(const char *p, uint32_t n) {
         }
         line[line_len] = 0;
         line_len = 0;
-        if (line[0] == 'O' && line[1] == 'K' && !line[2]) linked = 1, klog("usb: bridge connected");
+        if (line[0] == 'O' && line[1] == 'K' && !line[2]) linked = 1, klog("usb: bridge connected"), plat_send("HIST"); // the chat so far
         else if (linked) link_line(line);
     }
 }

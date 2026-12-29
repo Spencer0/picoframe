@@ -285,6 +285,7 @@ static void show_log(const char *foot) {
     dsb();
 }
 
+#define STAY ((volatile uint32_t *)(LOG_AT + LOG_SIZE)) // tells the next kernel which app was open
 static uint64_t leave_at, tap_up;
 static int leave_to, tap_x, tap_y;
 
@@ -312,6 +313,7 @@ static void leave(const char *why) {
     if (leave_to == TO_LOADED) {
         wait_us(20000); // for the PC to see that we are gone
         watchdog_kick();
+        STAY[1] = (uint32_t)app_current(), STAY[0] = 0x59415453;
         jump_to(LOAD_AT, description);
     }
     wait_us(700000);
@@ -401,7 +403,8 @@ static void stress(void) {
 static __attribute__((noreturn)) void run(void) {
     uint32_t pictures = 0, draw_us = 0, draw_max = 0, copy_us = 0;
     uint64_t report = now_us() + 10000000;
-    app_start(HOME, now_us());
+    app_start(STAY[0] == 0x59415453 && STAY[1] < APPS ? (int)STAY[1] : HOME, now_us());
+    STAY[0] = 0;
     int stressed = 0;
     for (int first = 1;;) {
         TEST_CRASH

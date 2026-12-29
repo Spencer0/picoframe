@@ -602,10 +602,12 @@ static void touch(int type, int x, int y, uint64_t now) {
             if (y >= KB_Y - 6) return press(keys_down(x, y, now));
             held = NONE;
             for (int i = 0; i < FAVORITES; i++) if (hits(x, y, fav_x(i), fav_y(i), 290, 84)) held = ON_FAV, fav = i, redraw(fav_x(i), fav_y(i), 290, 84);
+            if (hits(x, y, BACK_X, 0, ADDR_X - BACK_X - 6, BAR)) held = ON_BACK;
         }
         if (type != UP) return;
         keys_up();
-        if (held == ON_FAV && hits(x, y, fav_x(fav), fav_y(fav), 290, 84)) typing = 0, app_redraw(), go_to(favorites[fav].url);
+        if (held == ON_BACK && hits(x, y, BACK_X, 0, ADDR_X - BACK_X, BAR + 20)) typing = 0, app_redraw(); // to the page behind it
+        else if (held == ON_FAV && hits(x, y, fav_x(fav), fav_y(fav), 290, 84)) typing = 0, app_redraw(), go_to(favorites[fav].url);
         else if (held == ON_FAV) redraw(fav_x(fav), fav_y(fav), 290, 84);
         held = NONE;
         return;

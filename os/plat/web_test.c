@@ -25,6 +25,10 @@ void test_web(const char *dir, uint64_t now) {
     CHECK(!strcmp(text + runs[0].text, "1.") && !strcmp(text + runs[1].text, "First <story> cafe -- ok") && runs[0].y == runs[1].y);
     CHECK(runs[3].x == 48 + 88 && !strcmp(text + runs[3].text, "a reply") && runs[5].font == F_MONO && runs[5].y == runs[4].y && runs[6].y > runs[5].y);
     for (int i = 0; i < nruns; i++) CHECK(!strstr(text + runs[i].text, "way") && !strstr(text + runs[i].text, "no") && !strstr(text + runs[i].text, "if ("));
+    TAP(600, 60);
+    CHECK(typing);
+    TAP(175, 60);
+    CHECK(!typing && nruns > 5); // back to the same page
     char where[100];
     CHECK(link_at(300, runs[1].y + 100) == runs[1].link && !strcmp(text + links[runs[1].link], "item?id=1&p=2"));
     static const char *const joined[][3] = {

@@ -245,9 +245,9 @@ static int draw(uint64_t now, int force) {
         gfx_round(1070, 28, 180, 76, 24, busy ? 0xc23b4e : 0x3a3357, down_btn ? 180 : 255);
         gfx_text(F_UI, 1160, 78, CENTER, busy ? "Stop" : "New chat", 0xffffff, 255);
     }
-    if (!busy && link != 1) {
+    if (!busy) {
         gfx_round(CONNECT_X, 28, CONNECT_W, 76, 24, 0x3a3357, down_btn == 2 ? 180 : 255);
-        gfx_text(F_UI, CONNECT_X + CONNECT_W / 2, 78, CENTER, link ? "Update" : "Connect", 0xffffff, 255);
+        gfx_text(F_UI, CONNECT_X + CONNECT_W / 2, 78, CENTER, link == 2 ? "Update" : "Connect", 0xffffff, 255);
     }
 
     if (!nlines && !keyboard) {

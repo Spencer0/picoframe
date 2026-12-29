@@ -84,7 +84,8 @@ static int write_state(void) { // 0 busy, 1 done, -1 failed
     return e & DATA_OVER && !(rd(STATUS) & BUSY);
 }
 
-static uint32_t crc32(const uint8_t *p, int n) {
+uint32_t crc32(const void *data, uint32_t n) {
+    const uint8_t *p = data;
     uint32_t c = 0xffffffff;
     while (n--) {
         c ^= *p++;
@@ -131,7 +132,7 @@ static int load_place(int p) {
             sectors = (int)(sizeof(Head) + rec.h.len + 511) / 512;
         }
     }
-    if (crc32(rec.b + sizeof(Head), (int)rec.h.len) != rec.h.crc) return 0;
+    if (crc32(rec.b + sizeof(Head), rec.h.len) != rec.h.crc) return 0;
     int n = 0;
     for (uint32_t at = sizeof(Head); at + sizeof(Entry) <= sizeof(Head) + rec.h.len; n++) {
         Entry e;
@@ -243,7 +244,7 @@ static void begin(void) {
         memcpy(rec.b + at + sizeof(Entry), saves[i].data, n);
         at += sizeof(Entry) + ((n + 3) & ~3);
     }
-    rec.h = (Head){MAGIC0, SAVE1, ++seq, at - sizeof(Head), crc32(rec.b + sizeof(Head), (int)(at - sizeof(Head)))};
+    rec.h = (Head){MAGIC0, SAVE1, ++seq, at - sizeof(Head), crc32(rec.b + sizeof(Head), at - sizeof(Head))};
     sectors = (int)(at + 511) / 512;
     dirty_at = 0;
     doing = WRITING, sector = begun = 0;

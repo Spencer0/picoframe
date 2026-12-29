@@ -111,6 +111,28 @@ reset:
     bl kmain
     b .
 
+// Starts another kernel, r0, that was put in memory. It is told r1 as the hardware description.
+    .global jump_to
+jump_to:
+    mov r4, r0
+    mov r5, r1
+    cpsid aif
+    bl flush_caches             // while they still work, so that nothing is written back later
+    mrc p15, 0, r0, c1, c0, 0
+    bic r0, r0, #0x1800         // no writing to memory from here on, until all of it is off
+    bic r0, r0, #0x7
+    mcr p15, 0, r0, c1, c0, 0
+    isb
+    mov r0, #0
+    mcr p15, 0, r0, c8, c7, 0
+    mcr p15, 0, r0, c7, c5, 0
+    mcr p15, 0, r0, c7, c5, 6
+    dsb
+    isb
+    mov r1, #0
+    mov r2, r5
+    bx r4
+
 // Clean and invalidate every cache level by set and way.
     .global flush_caches
 flush_caches:

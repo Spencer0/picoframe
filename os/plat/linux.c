@@ -152,6 +152,8 @@ static void net_close(void) {
     linked = net_len = 0;
 }
 
+const char *plat_other(void) { return 0; }
+void plat_leave(void) {}
 int plat_link(void) { return linked; }
 
 int plat_send(const char *line) {

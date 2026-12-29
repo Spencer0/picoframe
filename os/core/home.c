@@ -2,10 +2,11 @@
 #include "gfx.h"
 #include "plat.h"
 
-enum { CW = 380, CH = 268, TOP = 216, GAP = 24, N = 5, X0 = (W - 3 * CW - 2 * GAP) / 2 };
+enum { CW = 380, CH = 268, TOP = 216, GAP = 24, N = 6, OTHER = -1, X0 = (W - 3 * CW - 2 * GAP) / 2 };
 static const struct { int app; const char *name; uint32_t color; } cards[N] = {
     {CLOCK, "Clock", 0x3d5afe}, {WEATHER, "Weather", 0x1f9bd6}, {G2048, "2048", 0xf2a33a},
-    {MONITOR, "System", 0x1fa37a}, {CODE, "Code", 0x8a4fd8}};
+    {MONITOR, "System", 0x1fa37a}, {CODE, "Code", 0x8a4fd8}, {OTHER, "", 0x5a6478}}; // the last only where there is another system
+static uint64_t sure_until; // the last card asks for a second tap
 static int pressed = -1, shown_minute, changed = -1; // changed: a card to redraw by itself
 
 static const char *const days[] = {"Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"};
@@ -27,25 +28,31 @@ void date_text(const Clock *c, char *out) {
 static int card_x(int i) { return X0 + (i % 3) * (CW + GAP); }
 static int card_y(int i) { return TOP + (i / 3) * (CH + GAP); }
 
+static int count(void) { return plat_other() ? N : N - 1; }
+
 static int card_at(int x, int y) {
-    for (int i = 0; i < N; i++)
+    for (int i = 0; i < count(); i++)
         if (hits(x, y, card_x(i), card_y(i), CW, CH)) return i;
     return -1;
 }
 
 static void open(uint64_t now) {
     (void)now;
+    sure_until = 0;
     pressed = changed = -1;
     shown_minute = -1;
 }
 
 static void touch(int type, int x, int y, uint64_t now) {
-    (void)now;
     int at = card_at(x, y), was = pressed;
     if (type == DOWN) pressed = at;
     if (type == MOVE && at != pressed) pressed = -1;
     if (type == UP) {
-        if (pressed >= 0 && at == pressed) app_switch(cards[at].app);
+        if (pressed >= 0 && at == pressed) {
+            if (cards[at].app != OTHER) app_switch(cards[at].app);
+            else if (now < sure_until) plat_leave();
+            else sure_until = now + 3000000;
+        }
         pressed = -1;
     }
     if (pressed == was) return;
@@ -72,6 +79,13 @@ static void icon(int app, int cx, int cy) {
     } else if (app == MONITOR) {
         static const uint8_t h[5] = {44, 78, 60, 112, 92};
         for (int i = 0; i < 5; i++) gfx_round(cx - 72 + i * 30, cy + 62 - h[i], 22, h[i], 8, 0xffffff, i == 3 ? 255 : 190);
+    } else if (app == OTHER) { // two arrows, passing
+        for (int i = -1; i < 2; i += 2) {
+            int y = cy + i * 26, tip = cx - i * 58;
+            gfx_line(cx - 58, y, cx + 58, y, 11, 0xffffff, 255);
+            gfx_line(tip, y, tip + i * 28, y - 24, 11, 0xffffff, 255);
+            gfx_line(tip, y, tip + i * 28, y + 24, 11, 0xffffff, 255);
+        }
     } else {
         gfx_round(cx - 88, cy - 62, 176, 124, 20, 0x1c1230, 255);
         gfx_line(cx - 58, cy - 26, cx - 32, cy, 9, 0xffffff, 255);
@@ -81,7 +95,7 @@ static void icon(int app, int cx, int cy) {
 }
 
 static int draw(uint64_t now, int force) {
-    (void)now;
+    if (sure_until && now >= sure_until) sure_until = 0, changed = N - 1;
     Clock c;
     plat_clock(&c);
     int minute = c.hour * 60 + c.min;
@@ -100,12 +114,12 @@ static int draw(uint64_t now, int force) {
     gfx_text(F_TITLE, X0, 146, LEFT, s, 0xffffff, 255);
     date_text(&c, s);
     gfx_text(F_DATE, W - X0, 146, RIGHT, s, 0xffffff, 220);
-    for (int i = 0; i < N; i++) {
+    for (int i = 0; i < count(); i++) {
         if (only >= 0 && i != only) continue;
         int x = card_x(i), y = card_y(i), in = i == pressed ? 8 : 0;
         gfx_round(x + in, y + in, CW - 2 * in, CH - 2 * in, 44, cards[i].color, i == pressed ? 215 : 255);
         icon(cards[i].app, x + CW / 2, y + 102);
-        gfx_text(F_DATE, x + CW / 2, y + 238, CENTER, cards[i].name, 0xffffff, 255);
+        gfx_text(F_DATE, x + CW / 2, y + 238, CENTER, cards[i].app != OTHER ? cards[i].name : sure_until ? "Tap again" : plat_other(), 0xffffff, 255);
     }
     return 1;
 }

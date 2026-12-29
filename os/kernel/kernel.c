@@ -14,6 +14,7 @@ extern uint32_t pixels[W * H]; // from kernel.ld, outside what is cleared at the
 extern const uint32_t build_time; // local time, set by the packer
 static uint32_t *const live = (uint32_t *)SCREEN; // the one picture the panel shows
 static int screen_on;
+static uint32_t description; // of the hardware, from U-Boot; we only note where it is
 
 // ---- time ----------------------------------------------------------------
 
@@ -285,9 +286,12 @@ static void show_log(const char *foot) {
 }
 
 static uint64_t leave_at, tap_up;
-static int leave_ours, tap_x, tap_y;
+static int leave_to, tap_x, tap_y;
 
-void leave_soon(int ours) { leave_at = now_us() + 200000, leave_ours = ours; }
+void leave_soon(int where) { leave_at = now_us() + (where == TO_LOADED ? 50000 : 200000), leave_to = where; }
+const char *plat_other(void) { return "Linux"; }
+void plat_leave(void) { leave_soon(TO_LINUX); }
+__attribute__((noreturn)) void jump_to(uint32_t at, uint32_t description); // in start.S
 
 void tap(int x, int y) {
     x = x < 0 ? 0 : x >= W ? W - 1 : x, y = y < 0 ? 0 : y >= H ? H - 1 : y;
@@ -297,16 +301,21 @@ void tap(int x, int y) {
 }
 
 static void leave(const char *why) {
-    klog("%s, going back to %s", why, leave_ours ? "our kernel" : "the working OS");
+    klog("%s, going back to %s", why, leave_to == TO_LOADED ? "a new kernel" : leave_to ? "our kernel" : "the working OS");
     gfx_clip(0, 0, W, H);
     gfx_fill(0, 0, W, H, 0x101a38, 255);
-    gfx_text(F_DATE, W / 2, H / 2, CENTER, leave_ours ? "Starting again" : "Going back to the working OS", 0xffffff, 255);
+    gfx_text(F_DATE, W / 2, H / 2, CENTER, leave_to ? "Starting again" : "Going back to the working OS", 0xffffff, 255);
     gfx_copy(live, flipped);
     dsb();
     store_end();
     usb_end();
+    if (leave_to == TO_LOADED) {
+        wait_us(20000); // for the PC to see that we are gone
+        watchdog_kick();
+        jump_to(LOAD_AT, description);
+    }
     wait_us(700000);
-    restart(leave_ours);
+    restart(leave_to);
 }
 
 static void poll(void) {
@@ -453,7 +462,8 @@ void kmain(uint32_t *boot) {
     aim_for_linux();
     watchdog_start();
     for (uint32_t i = 0; i < LOG_SIZE; i += 4) *(volatile uint32_t *)(LOG_AT + i) = 0;
-    klog("frameos kernel");
+    description = boot[2];
+    klog("picoframe kernel");
     klog("r0 %x machine %x hardware description %x", boot[0], boot[1], boot[2]);
     klog("cpsr %x sctlr %x, came from %x", boot[3], boot[4], boot[5]);
 

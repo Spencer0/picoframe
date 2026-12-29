@@ -1,6 +1,8 @@
 """Builds our own kernel, and tests it on this PC.
 
   python -I tools-src/mkkernel.py          build/kernel.img, an image for the recovery slot
+  python -I tools-src/mkkernel.py try      send it to our running kernel, which starts it
+                                           from memory: nothing is written to the frame
   python -I tools-src/mkkernel.py test     run it in the Android SDK's emulator, against
                                            os/kernel/model.c, which plays the frame's chips
 Pictures and logs go to a folder for each test in build/kernel/.
@@ -13,6 +15,7 @@ import struct
 import shutil
 import subprocess
 import sys
+import time
 import zlib
 from concurrent.futures import ThreadPoolExecutor
 
@@ -24,6 +27,7 @@ ROOT = os.path.dirname(HERE)
 SDK = os.path.join(os.environ["LOCALAPPDATA"], "Android", "Sdk")
 BIN = os.path.join(SDK, "ndk", "26.3.11579264", "toolchains", "llvm", "prebuilt", "windows-x86_64", "bin")
 OUT = os.path.join(ROOT, "build", "kernel")
+TRY = os.path.join(OUT, "try.bin")
 LOW = subprocess.BELOW_NORMAL_PRIORITY_CLASS
 
 
@@ -53,6 +57,8 @@ def image():
     now = datetime.datetime.now() + datetime.timedelta(seconds=40)
     struct.pack_into("<I", k, 0x34, int(now.replace(tzinfo=datetime.timezone.utc).timestamp()))
     k += bytes(-len(k) % 4)
+    with open(TRY, "wb") as f:
+        f.write(k + struct.pack("<I", zlib.crc32(k)))
     with open(mkboot.STOCK, "rb") as f:
         stock = f.read()
     _, ramdisk, second = mkboot.unpack(stock)
@@ -64,6 +70,29 @@ def image():
     with open(out, "wb") as f:
         f.write(img)
     print("build/kernel.img: kernel %.2f MB (the maker's Linux is 6.8), md5 %s" % (len(k) / 1e6, hashlib.md5(img).hexdigest()))
+
+
+def try_it():
+    image()
+    adb = os.path.join(SDK, "platform-tools", "adb.exe")
+
+    def ours():
+        r = subprocess.run([adb, "devices"], stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=20)
+        return "picoframe\tdevice" in r.stdout
+    if not ours():
+        sys.exit("Our kernel is not running. Start it with: loop\\fr.ps1 kernel")
+    t = time.time()
+    with open(TRY, "rb") as f:
+        subprocess.run([adb, "-s", "picoframe", "exec-in", "run"], stdin=f, check=True, timeout=30)
+    sent, gone = time.time() - t, False
+    while time.time() - t < 20:
+        up = ours()
+        gone |= not up
+        if up and gone:
+            print("sent in %.1f s, running after %.1f s" % (sent, time.time() - t))
+            return
+        time.sleep(0.05)
+    sys.exit("Sent in %.1f s, but it did not come back. If the screen is stuck it restarts into Linux within half a minute." % sent)
 
 
 def emulate(elf, where, seconds):
@@ -151,7 +180,8 @@ def test():
         [("other data in our storage area", 6, ["storage: something else is in our area", "asked to stop", left])],
         [("a test run the PC asked for", 8, ["test run: going back after 5 s", "test run over", "speed left alone", "bus: 2 answered", " 0 different", left])],
         [("a PC on the USB cable", 9, ["usb: plugged in, high speed", "usb: adb connected", "down 200,350", "got the bridge's key",
-                                      "bridge connected", "clock moved by", "the PC asked, going back to our kernel", "MODEL: restart into our kernel"])],
+                                      "bridge connected", "clock moved by", "the PC asked, going back to our kernel", "MODEL: restart into our kernel",
+                                      "done with the kernel it sent"])],
     ]
     kinds = (0, 1, 2, 3, 5, 6, 7, 8, 9)
     with ThreadPoolExecutor(4) as pool:
@@ -168,7 +198,7 @@ def test():
                 f.write(log)
             missing = [w for w in want if w not in log]
             missing += [s for s in log.split("\n") if "MODEL line" in s or ("FAULT" in s and n != 3)][:1]
-            if "came from 4001" not in log:
+            if "came from " + ("6000" if n == 9 else "4001") not in log:
                 missing.append("moving itself into place")
             seq, items, kept = saved(where)
             if n == 0:
@@ -200,4 +230,4 @@ def test():
 
 
 os.makedirs(OUT, exist_ok=True)
-test() if sys.argv[1:] == ["test"] else image()
+{"test": test, "try": try_it}.get("".join(sys.argv[1:]), image)()

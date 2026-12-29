@@ -16,6 +16,8 @@ void plat_stats(Stats *s); // CPU figures cover the time since the last call
 int plat_link(void);       // 1 while the PC bridge is connected
 int plat_send(const char *line); // one line to the bridge, without the newline
 void plat_clock(Clock *c);
+const char *plat_other(void); // another system the frame can restart into, or 0
+void plat_leave(void);        // do that
 void plat_log(const char *s);
 int plat_load(const char *name, void *buf, int len); // 1 if exactly len bytes were read
 void plat_save(const char *name, const void *buf, int len);

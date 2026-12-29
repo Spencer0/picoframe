@@ -17,5 +17,7 @@
 #define SCREEN 0x78000000 // one picture of 4096000 bytes
 #define LOG_AT 0x7f100000  // where the maker's Linux keeps the log it shows as /proc/last_kmsg
 #endif
+#define LOAD_AT (RAM_BASE + 0x20000000u) // a new kernel from the PC, before it is started
+#define LOAD_MAX 0x1000000
 #define SCREEN_MB 4
 #define LOG_SIZE 0x80000

@@ -262,6 +262,9 @@ static uint32_t mmc_rd(uint32_t a) {
 
 static uint32_t usb[0x400], usb_flags, in_left[2], in_have[2], rx_status, rx_words, rx_at, rx_data[128];
 static uint8_t in_data[2][512 + 4], heard[4200], ask[24][600], body_[4100];
+static const uint8_t *ask_from[24]; // ask[i], or somewhere larger
+#define LIFE (*(volatile uint32_t *)0x5f200000) // outside the kernel: 0, then 1 in the kernel that was sent over
+static uint32_t file_at, file_n;
 static int rx_waiting, ask_len[24], ask_in, ask_out, usb_there, step, heard_n, msg_have, phase, log_bytes;
 #define EN(r) (usb[(r) / 4] >> 31)
 
@@ -272,14 +275,17 @@ static void rx_push(uint32_t what, uint32_t ep, const void *p, uint32_t n) {
 }
 
 static void pc_send(const void *p, int n) {
-    NEED(ask_in - ask_out < 24 && n <= 600);
-    memcpy(ask[ask_in % 24], p, (size_t)n), ask_len[ask_in++ % 24] = n;
+    int k = ask_in++ % 24;
+    NEED(ask_in - ask_out <= 24);
+    if (n <= 600) memcpy(ask[k], p, (size_t)n), p = ask[k];
+    ask_from[k] = p, ask_len[k] = n;
 }
 
 static void pc_msg(const char *cmd, uint32_t a, uint32_t b, const void *p, uint32_t n) {
     uint32_t m[6] = {0, a, b, n, 0, 0};
     memcpy(m, cmd, 4);
     m[5] = ~m[0];
+    for (uint32_t i = 0; i < n; i++) m[4] += ((const uint8_t *)p)[i];
     pc_send(m, 24);
     if (n) pc_send(p, (int)n);
 }
@@ -289,6 +295,24 @@ static void pc_open(uint32_t id, const char *what) { pc_msg("OPEN", id, 0, what,
 static int is(const void *a, const char *b) {
     for (const char *p = a; *b; p++, b++) if (*p != *b) return 0;
     return 1;
+}
+
+static void pc_file(uint32_t id) { // the next piece of the kernel to start: the very file this one came from
+    uint8_t *f = (uint8_t *)0x62000000;
+    if (!file_n) {
+        int open[3] = {(int)"test9.bin", 1, 9}, h = host(1, open);
+        int read[3] = {h, (int)f, 0x400000};
+        file_n = h < 0 ? 0 : 0x400000 - (uint32_t)host(6, read);
+        host(2, &h);
+        NEED(file_n > 1000000);
+        uint32_t sum = crc32(f, file_n);
+        memcpy(f + file_n, &sum, 4);
+        file_n += 4;
+    }
+    uint32_t n = file_n - file_at < 4096 ? file_n - file_at : 4096;
+    if (n) pc_msg("WRTE", 6, id, f + file_at, n);
+    else LIFE = 1, pc_msg("CLSE", 6, id, 0, 0);
+    file_at += n;
 }
 
 static void pc_heard(const uint32_t *m, const char *b) { // one whole message from the frame
@@ -323,7 +347,8 @@ static void pc_heard(const uint32_t *m, const char *b) { // one whole message fr
         static const char hi[] = "OK\nTM 1900000000 -3600\nAI Ready\n";
         pc_msg("WRTE", 100, m[1], hi, sizeof hi - 1);
     }
-    if (is(m, "OKAY") && m[2] == 100 && phase == 8) phase++, klog("MODEL: the PC is done"), pc_open(6, "reboot:recovery");
+    if (is(m, "OKAY") && m[2] == 100 && phase == 8) phase++, klog("MODEL: the PC is done with %s", LIFE ? "the kernel it sent" : "the first kernel"), pc_open(6, LIFE ? "reboot:recovery" : "exec:run");
+    if (is(m, "OKAY") && m[2] == 6 && !LIFE) pc_file(m[1]);
 }
 
 static void pc_setup(uint32_t a, uint32_t b) {
@@ -380,9 +405,8 @@ static void pc_poll(void) {
     }
     if (ask_out < ask_in && EN(0xb40)) {
         int k = ask_out % 24, n = ask_len[k] > 512 ? 512 : ask_len[k];
-        rx_push(2, 2, ask[k], (uint32_t)n);
-        ask_len[k] -= n;
-        for (int i = 0; i < ask_len[k]; i++) ask[k][i] = ask[k][i + n];
+        rx_push(2, 2, ask_from[k], (uint32_t)n);
+        ask_len[k] -= n, ask_from[k] += n;
         if (!ask_len[k]) ask_out++, ended = 1;
         return;
     }

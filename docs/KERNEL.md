@@ -8,6 +8,7 @@ app, against 6.8 MB for the maker's Linux alone.
 python -I tools-src\mkkernel.py test    # run it on this PC, with faults too
 .\loop\fr.ps1 kernel-check              # build it and check the slot, writing nothing
 .\loop\fr.ps1 kernel                    # WRITES it to the recovery slot and starts it once
+python -I tools-src\mkkernel.py try     # build it and start it from memory in 2 s, writing nothing
 .\loop\fr.ps1 kernel-test 45           # WRITES it, runs it 45 s with a drawing test, comes back, prints its log
 .\loop\fr.ps1 kernel-log                # afterwards: what it did
 ```
@@ -23,11 +24,11 @@ watchdog. `kernel` replaces the spare copy of the working OS; `install` puts it 
 | Part | State |
 | --- | --- |
 | Screen, touch, opening apps, the report screen | seen working on the frame |
-| Turning over | the motion sensor answers on the frame, at 0x27 where Linux finds it at 0x26 (we try both). Turning the picture there not yet seen |
+| Turning over | the motion sensor answers on the frame, at 0x27 where Linux finds it at 0x26 (we try both). The picture turns too |
 | Power button, watchdog, crash screen | only tested in the emulator, against a model of the chips |
 | Storage | saves scores and settings. Saving, and loading after a restart, seen in the frame's log; not yet tried by pulling the plug |
 | Clock | the last time saved, or when the image was built if later. Loses the time spent switched off |
-| USB | the PC sees an adb device named `picoframe`. Weather and the time through the bridge seen on the frame; Code not yet tried |
+| USB | the PC sees an adb device named `picoframe`. Weather and the time through the bridge seen on the frame. Code reaches Claude on the PC and shows its answer, so far only that it is not signed in |
 | Wi-Fi | none. The chip is a Rockchip RK915: needs the maker's firmware, an SDIO driver, WPA and TCP/IP |
 | Processor speed | 1008 MHz as in Linux, up from U-Boot's 600. 889 pictures in 33 s on the frame, all identical |
 | Other three cores | not used |
@@ -52,7 +53,9 @@ adb exec-out shot          # the picture as it is drawn: 800 x 1280, 4 bytes a d
 adb shell linux            # restart into Linux; "again" restarts our kernel
 ```
 
-- `loop\fr.ps1` does `linux` by itself when a command needs it. Writing a new kernel still goes through Linux.
+- `loop\fr.ps1` does `linux` by itself when a command needs it. Writing a new kernel to the slot still goes through Linux.
+- `mkkernel.py try` needs our kernel running. It sends the new one with a checksum; ours saves, turns off
+  the caches and jumps to it. After a restart the one in the slot is back.
 - adb push takes only the bridge's key. There is no shell and no way to write the chip.
 - Our kernel calls the bridge only when asked to. Calling one that is not there freezes adb on
   Windows for 2 seconds each time.

@@ -27,6 +27,8 @@ void plat_save(const char *name, const void *buf, int len) {
 
 static int link_up;
 static char sent[600];
+const char *plat_other(void) { return 0; }
+void plat_leave(void) {}
 int plat_link(void) { return link_up; }
 int plat_send(const char *line) {
     if (link_up) snprintf(sent, sizeof sent, "%s", line);

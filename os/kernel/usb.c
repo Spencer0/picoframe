@@ -1,6 +1,7 @@
 // The USB cable to the PC. The frame shows up as an adb device named "picoframe", so the PC
 // needs no new driver or program. Only what we use of adb is here:
 //   adb shell log | shot | touch X Y | linux | again      see command()
+//   adb exec-in run < FILE                                a new kernel, started from memory: mkkernel.py try
 //   adb reboot [recovery]                                 to Linux, or to our kernel again
 //   adb push FILE .../bridge.key, adb reverse             what bridge/bridge.py does
 // The controller is a Synopsys DWC2, fed by hand without its DMA. Nothing here ever waits.
@@ -31,7 +32,7 @@ enum { CNXN = A('C', 'N', 'X', 'N'), OPEN = A('O', 'P', 'E', 'N'), OKAY = A('O',
 enum { BODY = 4096 };
 typedef struct { uint32_t cmd, a, b, len, sum, magic; } Msg;
 
-enum { FREE, REPLY, SYNC, LINK };
+enum { FREE, REPLY, SYNC, LINK, LOAD };
 typedef struct {
     int kind, busy, closing; // busy: something was sent and not yet acknowledged
     uint32_t remote, id;
@@ -148,8 +149,27 @@ static int number(const char **s) {
     return v;
 }
 
+// A new kernel: its own size is at 0x2c, and a checksum of it all comes after it.
+static uint32_t loaded;
+
+static void load_data(const uint8_t *p, uint32_t n) {
+    uint8_t *to = (uint8_t *)LOAD_AT;
+    if (loaded + n > LOAD_MAX) return;
+    memcpy(to + loaded, p, n);
+    loaded += n;
+    const uint32_t *h = (const uint32_t *)LOAD_AT;
+    if (loaded < 0x40 || loaded != h[11] + 4) return;
+    int good = h[9] == 0x016f2818 && h[12] == A('F', 'R', 'O', 'S') && crc32(h, h[11]) == h[h[11] / 4];
+    klog("usb: new kernel, %u bytes, %s", h[11], good ? "good" : "DAMAGED");
+    if (good) leave_soon(TO_LOADED);
+}
+
 static void command(Stream *s, const char *c) {
     const char *t;
+    if (after(c, "run")) {
+        s->kind = LOAD, loaded = 0;
+        return;
+    }
     s->closing = 1;
     if (after(c, "log")) s->from = (const uint8_t *)LOG_AT, s->left = (uint32_t)log_length();
     else if (after(c, "shot")) s->from = (const uint8_t *)gfx_px, s->left = W * H * 4; // turned, as the panel is
@@ -157,8 +177,8 @@ static void command(Stream *s, const char *c) {
         int x = number(&t), y = number(&t);
         tap(x, y);
         say_text(s, "ok\n");
-    } else if (after(c, "linux")) say_text(s, "starting Linux\n"), leave_soon(0);
-    else if (after(c, "again")) say_text(s, "starting our kernel again\n"), leave_soon(1);
+    } else if (after(c, "linux")) say_text(s, "starting Linux\n"), leave_soon(TO_LINUX);
+    else if (after(c, "again")) say_text(s, "starting our kernel again\n"), leave_soon(TO_OURS);
     else if (!after(c, "chmod")) say_text(s, "This is picoframe. It knows: log, shot, touch X Y, linux, again\n");
 }
 
@@ -229,6 +249,9 @@ static void sync_data(Stream *s, const uint8_t *p, uint32_t n) {
 }
 
 static void received(const Msg *m, uint8_t *body) {
+    uint32_t sum = 0;
+    for (uint32_t i = 0; i < m->len; i++) sum += body[i];
+    if (m->cmd == WRTE && sum != m->sum) klog("usb: checksum %x, not %x", sum, m->sum);
     body[m->len] = 0;
     if (m->cmd == CNXN) { // a new conversation
         for (int i = 0; i < 6; i++) if (streams[i].kind) stream_end(&streams[i]);
@@ -258,6 +281,7 @@ static void received(const Msg *m, uint8_t *body) {
         quickly(OKAY, s->id, s->remote);
         if (s->kind == SYNC) sync_data(s, body, m->len);
         if (s->kind == LINK) link_data((const char *)body, m->len);
+        if (s->kind == LOAD) load_data(body, m->len);
     }
 }
 

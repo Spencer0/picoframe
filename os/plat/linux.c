@@ -325,6 +325,12 @@ static int live_page(uint32_t start) {
     return off % BYTES || off / BYTES > 2 ? -1 : (int)off;
 }
 
+static void backlight(const char *level) {
+    int b = open("/sys/class/backlight/rk28_bl/brightness", O_WRONLY);
+    if (b < 0 || write(b, level, strlen(level)) < 0) perror("backlight");
+    if (b >= 0) close(b);
+}
+
 int main(int argc, char **argv) {
     setvbuf(stdout, NULL, _IOLBF, 0);
     struct sigaction sa = {.sa_sigaction = on_crash, .sa_flags = SA_SIGINFO};
@@ -343,6 +349,9 @@ int main(int argc, char **argv) {
     // driver keeps the real format in "nonstd" and ignores the rest until it is zero.
     if (f.line_length != H * 4) {
         printf("switching to 32-bit colour, nonstd was %#x\n", v.nonstd);
+        // The power-on picture is still up, in 16-bit colour. Read as 32-bit it shows as two
+        // small copies on one side, so stay dark until the first picture of ours is there.
+        backlight("0");
         v.nonstd = 0;
         v.bits_per_pixel = 32;
         v.red = (struct fb_bitfield){16, 8, 0}, v.green = (struct fb_bitfield){8, 8, 0};
@@ -355,6 +364,7 @@ int main(int argc, char **argv) {
     }
     if (v.xres != H || v.yres != W || v.bits_per_pixel != 32 || f.line_length != H * 4 || f.smem_len < 3 * BYTES) {
         printf("unexpected framebuffer layout: %ux%u, %u bits, line %u, memory %u\n", v.xres, v.yres, v.bits_per_pixel, f.line_length, f.smem_len);
+        backlight("255");
         return 1;
     }
     // At power-on the panel still shows the maker's logo from other memory, so
@@ -370,7 +380,10 @@ int main(int argc, char **argv) {
     printf("screen page at %d, line %u\n", off, f.line_length);
     uint8_t *mem = mmap(NULL, 3 * BYTES, PROT_READ | PROT_WRITE, MAP_SHARED, fb, 0);
     gfx_px = malloc(BYTES);
-    if (mem == MAP_FAILED || !gfx_px) return 1;
+    if (mem == MAP_FAILED || !gfx_px) {
+        backlight("255");
+        return 1;
+    }
     ioctl(fb, FBIOBLANK, FB_BLANK_UNBLANK);
     int on = 1;
     ioctl(fb, RK_FBIOSET_VSYNC_ENABLE, &on);
@@ -391,7 +404,7 @@ int main(int argc, char **argv) {
     printf("running, %.1f s after power-on\n", now_us() / 1e6);
 
     uint64_t stat = now_us(), draw_sum = 0, draw_max = 0, copy_max = 0;
-    int drawn = 0, loops = 0, late = 0;
+    int drawn = 0, loops = 0, late = 0, lit = 0;
     for (;;) {
         read_touch();
         read_tilt(now_us());
@@ -409,6 +422,8 @@ int main(int argc, char **argv) {
             if (off < 0) off = live_page(f.smem_start);
             if (off >= 0) gfx_copy((uint32_t *)(mem + off), flipped);
             else for (int i = 0; i < 3; i++) gfx_copy((uint32_t *)(mem + i * BYTES), flipped); // cannot tell: fill all three
+            // Always, not only after a switch: an earlier run may have stopped while it was dark.
+            if (!lit) backlight("255"), lit = 1;
             c = now_us() - c;
             if (c > copy_max) copy_max = c;
             t1 -= t0;

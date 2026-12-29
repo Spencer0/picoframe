@@ -1,6 +1,7 @@
 #include "hub.h"
 #include "app.h"
 #include "http.h"
+#include "json.h"
 #include "plat.h"
 
 #define DEFAULT_REPO "Spencer0/picoframe"
@@ -70,75 +71,6 @@ void hub_repo(const char *name) {
     keep();
 }
 
-// ---- JSON ----------------------------------------------------------------
-
-static const char *blank(const char *s) {
-    while (*s == ' ' || *s == '\n' || *s == '\r' || *s == '\t') s++;
-    return s;
-}
-
-static const char *after_string(const char *s) { // s is at its first quote
-    for (s++; *s && *s != '"'; s++) if (*s == '\\' && s[1]) s++;
-    return *s ? s + 1 : s;
-}
-
-static const char *after_value(const char *s) {
-    int depth = 0;
-    s = blank(s);
-    do {
-        if (*s == '"') { s = after_string(s); continue; }
-        if (*s == '{' || *s == '[') depth++;
-        if (*s == '}' || *s == ']') { if (!depth) return s; depth--; }
-        if (*s == ',' && !depth) return s;
-        if (*s) s++;
-    } while (*s && (depth || (*s != ',' && *s != '}' && *s != ']')));
-    return s;
-}
-
-static const char *member(const char *s, const char *name) { // of the object at s; 0 if it has none
-    s = blank(s);
-    if (*s++ != '{') return 0;
-    while (*(s = blank(s)) == '"') {
-        const char *key = s + 1;
-        s = blank(after_string(s));
-        if (*s++ != ':') return 0;
-        s = blank(s);
-        if (begins(key, name) && key[slen(name)] == '"') return s;
-        s = blank(after_value(s));
-        if (*s == ',') s++;
-    }
-    return 0;
-}
-
-static int read_text(const char *s, char *out, int size) { // the string at s, as plain letters
-    int n = 0;
-    if (s && *s == '"') for (s++; *s && *s != '"' && n < size - 1; s++) {
-        char c = *s;
-        if (c == '\\') {
-            c = *++s;
-            if (c == 'u') {
-                uint32_t v = 0;
-                for (int i = 0; i < 4 && s[1]; i++) {
-                    char d = *++s;
-                    v = v * 16 + (uint32_t)(d <= '9' ? d - '0' : (d | 32) - 'a' + 10);
-                }
-                c = v < 128 ? (char)v : v == 0x2019 || v == 0x2018 ? '\'' : v == 0x201c || v == 0x201d ? '"' : v == 0x2013 || v == 0x2014 ? '-' : '?';
-            } else c = c == 'n' ? '\n' : c == 't' ? ' ' : c == 'r' ? 0 : c;
-            if (!*s) break;
-        }
-        if ((c >= ' ' && c < 127) || c == '\n') out[n++] = c;
-        else if ((unsigned char)c >= 0xc0) out[n++] = (unsigned char)c == 0xe2 ? '-' : '?'; // the rest of the letter follows, and is dropped
-    }
-    out[n] = 0;
-    return n;
-}
-
-static uint64_t read_number(const char *s) {
-    uint64_t v = 0;
-    while (s && *s >= '0' && *s <= '9') v = v * 10 + (uint64_t)(*s++ - '0');
-    return v;
-}
-
 static char *escape(char *p, const char *s) { // to go between quotes
     for (; *s; s++) {
         if (*s == '"' || *s == '\\') *p++ = '\\';
@@ -206,15 +138,15 @@ static void on_talk(const char *s) { // a list of comments, the oldest first
     int n = 0;
     while (us.repo[n] && us.repo[n] != '/') owner[n] = us.repo[n], n++;
     owner[n] = 0;
-    s = blank(s);
+    s = json_blank(s);
     if (*s++ != '[') return;
-    while (*(s = blank(s)) == '{') {
-        uint64_t id = read_number(member(s, "id"));
-        const char *user = member(s, "user");
-        read_text(user ? member(user, "login") : 0, who, sizeof who);
+    while (*(s = json_blank(s)) == '{') {
+        uint64_t id = json_number(json_member(s, "id"));
+        const char *user = json_member(s, "user");
+        json_text(user ? json_member(user, "login") : 0, who, sizeof who);
         int bot = same(who, "github-actions[bot]");
         if (id > seen && (bot || same(who, owner))) { // anyone may write there; only these two count
-            read_text(member(s, "body"), said, TALK);
+            json_text(json_member(s, "body"), said, TALK);
             seen = id;
             if (!bot) {
                 if (again) show('U', said), working = 1, since = 0;
@@ -226,7 +158,7 @@ static void on_talk(const char *s) { // a list of comments, the oldest first
             else if (begins(said, "FAILED")) working = 0, show('E', said + 6 + (said[6] == '\n' || said[6] == ' '));
             else show('T', said);
         }
-        s = blank(after_value(s));
+        s = json_blank(json_after(s));
         if (*s == ',') s++;
     }
 }
@@ -259,7 +191,7 @@ static void answered(uint64_t now) {
     }
     failures = 0;
     if (was == ASKING) {
-        if (!us.issue) us.issue = (int)read_number(member(http_body, "number")), seen = 0, keep();
+        if (!us.issue) us.issue = (int)json_number(json_member(http_body, "number")), seen = 0, keep();
         pending[0] = 0;
         next_at = now + REPLY_EVERY;
         status("Claude is on it");
@@ -268,9 +200,9 @@ static void answered(uint64_t now) {
         again = 0, next_at = now + REPLY_EVERY;
         if (!working) status("");
     } else if (was == STOPPING) {
-        const char *runs = member(http_body, "workflow_runs");
-        runs = runs && *runs == '[' ? blank(runs + 1) : 0;
-        uint64_t id = runs && *runs == '{' ? read_number(member(runs, "id")) : 0;
+        const char *runs = json_member(http_body, "workflow_runs");
+        runs = runs && *runs == '[' ? json_blank(runs + 1) : 0;
+        uint64_t id = runs && *runs == '{' ? json_number(json_member(runs, "id")) : 0;
         if (!id) return;
         char path[60], digits[24];
         int n = 23;

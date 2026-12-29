@@ -86,6 +86,9 @@ adb -s picoframe shell wifi scan    # look again; ask with `wifi` two seconds la
 - The random numbers come from when each radio message and touch arrived, to the processor's cycle. We
   have not found out whether this chip has a source of its own.
 - Nobody outside has reviewed this code. Fine for reading and for a key to one repository; not for a bank.
+- Names ending in `.local` are asked of the home network itself (mDNS, 224.0.0.251). `_hue._tcp.local` is the
+  address of a Hue Bridge, however often it moves. `os/core/hue.c` then talks to it with its first, unencrypted
+  interface (`/api`). The key it hands out is saved on the chip, unencrypted, and is never logged.
 - Everything is polled: one step of a connection takes at most 30 ms, the signature checks being the longest.
 - `adb shell get URL` fetches a page and logs how that went. 1.4 MB from GitHub took 1.6 s.
 

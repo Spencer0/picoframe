@@ -7,6 +7,7 @@
 #define memset __builtin_memset
 #define memcmp __builtin_memcmp
 
+#define LOCAL 0xe00000fbu // everything in the house that knows its own name listens here (mDNS)
 enum { ICMP = 1, TCP = 6, UDP = 17 };
 enum { CALLS = 5, IN = 32768, OUT = 16384, BIG = 536, THEIRS = 1400 }; // BIG: most we put in a packet, THEIRS: most we take
 
@@ -68,7 +69,8 @@ static void arp_in(const uint8_t *p, uint32_t n) {
 static int ip_out(int kind, uint32_t to, uint32_t n) {
     static const uint8_t all[6] = {255, 255, 255, 255, 255, 255};
     static uint32_t id;
-    const uint8_t *mac = to == 0xffffffff ? all : bound ? where(to) : 0;
+    static const uint8_t group[6] = {1, 0, 0x5e, 0, 0, 251};
+    const uint8_t *mac = to == 0xffffffff ? all : to == LOCAL ? group : bound ? where(to) : 0;
     if (!up || !mac) return 0;
     memset(packet, 0, 20);
     packet[0] = 0x45, set16(packet + 2, 20 + n), set16(packet + 4, ++id), packet[6] = 0x40, packet[8] = 64, packet[9] = (uint8_t)kind;
@@ -316,7 +318,16 @@ static uint32_t lookup(const char *name) { // 0: not known. Also reads addresses
     return 0;
 }
 
+// Names that end in .local are not asked of the router but of everyone on this network. One that
+// starts with _ is a kind of thing, such as _hue._tcp.local, and gets us the address of one.
+static int local(const char *s) {
+    const char *end = s;
+    while (*end) end++;
+    return end - s > 6 && same(end - 6, ".local");
+}
+
 static void ask_name(Call *c, int which) {
+    int near = local(c->name);
     uint8_t *q = packet + 28, *p = q + 12, *len = p++;
     memset(q, 0, 12);
     set16(q, c->una), q[2] = 1, q[5] = 1;
@@ -325,8 +336,8 @@ static void ask_name(Call *c, int which) {
         else *p++ = (uint8_t)*s;
     }
     *len = (uint8_t)(p - len - 1), *p++ = 0;
-    *p++ = 0, *p++ = 1, *p++ = 0, *p++ = 1; // an address, on the internet
-    if (udp_out(names[which & 1], (int)c->here, 53, (uint32_t)(p - q))) c->wait++, c->again_at = now_us() + 1000000;
+    *p++ = 0, *p++ = c->name[0] == '_' ? 12 : 1, *p++ = 0, *p++ = 1; // things of that kind, or an address
+    if (udp_out(near ? LOCAL : names[which & 1], (int)c->here, near ? 5353 : 53, (uint32_t)(p - q))) c->wait++, c->again_at = now_us() + 1000000;
 }
 
 static uint32_t skip_name(const uint8_t *q, uint32_t n, uint32_t i) {
@@ -337,18 +348,20 @@ static uint32_t skip_name(const uint8_t *q, uint32_t n, uint32_t i) {
     return i + 1;
 }
 
-static void name_in(uint32_t from, uint32_t port, const uint8_t *q, uint32_t n) {
+static void name_in(uint32_t from, uint32_t port, const uint8_t *q, uint32_t n, int near) {
     Call *c = calls;
     while (c < calls + CALLS && !(c->state == LOOKUP && c->here == port)) c++;
-    if (c == calls + CALLS || n < 12 || get16(q) != (c->una & 0xffff) || !(q[2] & 0x80) || (from != names[0] && from != names[1])) return;
-    if ((q[3] & 15) == 3) return dead(c, "no such name");
+    if (c == calls + CALLS || n < 12 || get16(q) != (c->una & 0xffff) || !(q[2] & 0x80)) return;
+    if (near != local(c->name) || (near ? (from ^ addr) & mask : from != names[0] && from != names[1])) return;
+    if (!near && (q[3] & 15) == 3) return dead(c, "no such name");
     uint32_t i = 12;
     for (uint32_t k = get16(q + 4); k; k--) i = skip_name(q, n, i) + 4;
-    for (uint32_t k = get16(q + 6); k; k--) {
+    // A thing nearby adds its address at the end, after the answer itself.
+    for (uint32_t k = get16(q + 6) + (near ? get16(q + 8) + get16(q + 10) : 0); k; k--) {
         i = skip_name(q, n, i);
         if (i + 10 > n) return;
         uint32_t len = get16(q + i + 8);
-        if (get16(q + i) == 1 && len == 4 && i + 14 <= n) {
+        if (get16(q + i) == 1 && len == 4 && i + 14 <= n && (!near || !((get32(q + i + 10) ^ addr) & mask))) {
             uint32_t e = known_n++ % 4;
             memcpy(known[e].name, c->name, sizeof c->name);
             known[e].ip = get32(q + i + 10), known[e].at = now_us();
@@ -356,7 +369,7 @@ static void name_in(uint32_t from, uint32_t port, const uint8_t *q, uint32_t n) 
         }
         i += 10 + len;
     }
-    if ((q[3] & 15) == 0) dead(c, "has no address we can use");
+    if (!near && (q[3] & 15) == 0) dead(c, "has no address we can use");
 }
 
 // ---- the time (SNTP) -----------------------------------------------------
@@ -454,7 +467,7 @@ void net_in(const uint8_t *from, int type, const uint8_t *p, uint32_t n) {
         if (get16(b + 6) && sum_with(src, dst, UDP, b, n) != 0xffff) return;
         if (get16(b) == 67 && get16(b + 2) == 68) return address_in(b + 8, n - 8);
         if (get16(b) == 123 && bound && dst == addr) time_in(src, get16(b + 2), b + 8, n - 8);
-        if (get16(b) == 53 && bound && dst == addr) name_in(src, get16(b + 2), b + 8, n - 8);
+        if ((get16(b) == 53 || get16(b) == 5353) && bound && dst == addr) name_in(src, get16(b + 2), b + 8, n - 8, get16(b) == 5353);
         return;
     }
     if (!bound || dst != addr) return;

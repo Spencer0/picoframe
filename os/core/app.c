@@ -3,8 +3,8 @@
 #include "hub.h"
 #include "plat.h"
 
-static const App *const apps[] = {&home_app, &clock_app, &g2048_app, &weather_app, &monitor_app, &code_app, &settings_app, &web_app, &snake_app};
-const char *const app_names[APPS] = {"home", "clock", "2048", "weather", "monitor", "code", "settings", "web", "snake"};
+static const App *const apps[] = {&home_app, &clock_app, &g2048_app, &weather_app, &monitor_app, &code_app, &settings_app, &web_app, &snake_app, &hue_app};
+const char *const app_names[APPS] = {"home", "clock", "2048", "weather", "monitor", "code", "settings", "web", "snake", "hue"};
 static int cur, next = -1, force, corner, home_down;
 
 // Apps switched off in Settings, by name: a new version may number them differently, or not have one.
@@ -150,6 +150,7 @@ void app_touch(int type, int x, int y, uint64_t now) {
 
 int app_draw(uint64_t now) {
     hub_poll(now, cur == CODE);
+    hue_poll(now, cur == HUE);
     if (next >= 0) app_start(next, now);
     int f = force;
     gfx_clip(0, 0, W, H);

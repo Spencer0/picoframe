@@ -17,6 +17,7 @@ void check(int ok, int line, const char *what) {
 }
 void test_web(const char *dir, uint64_t now);
 void test_hub(const char *dir, uint64_t now);
+void test_hue(const char *dir, uint64_t now);
 
 void plat_clock(Clock *c) { *c = fake; }
 void plat_log(const char *s) { puts(s); }
@@ -243,6 +244,7 @@ int main(int argc, char **argv) {
 
     test_web(dir, now);
     test_hub(dir, now);
+    net_on = 1, test_hue(dir, now), net_on = 0;
 
     // Weather: a damaged line must not replace good data.
     link_up = 1;

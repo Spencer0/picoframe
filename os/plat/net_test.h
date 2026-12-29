@@ -80,6 +80,16 @@ int net_out(const uint8_t *to, int type, const uint8_t *p, uint32_t n) {
         set16(q + 20, 67), set16(q + 22, 68), set16(q + 26, 0);
         return server_ip(UDP, ROUTER, 0xffffffff, q, n - 20), 1;
     }
+    if (get32(p + 16) == 0xe00000fb) { // a Hue Bridge answers for itself: its name, where, about, and its address at the end
+        static const uint8_t asked[] = {4, '_', 'h', 'u', 'e', 4, '_', 't', 'c', 'p', 5, 'l', 'o', 'c', 'a', 'l', 0, 0, 12, 0, 1};
+        static const uint8_t is[] = {0xc0, 12, 0, 12, 0, 1, 0, 0, 0, 10, 0, 4, 1, 'H', 0xc0, 12, 0xc0, 45, 0, 16, 0, 1, 0, 0, 0, 10, 0, 1, 0,
+                                     1, 'h', 0xc0, 22, 0, 1, 0x80, 1, 0, 0, 0, 10, 0, 4, 9, 9, 9, 9, 1, 'h', 0xc0, 22, 0, 1, 0x80, 1, 0, 0, 0, 10, 0, 4, 10, 0, 0, 1};
+        if (__builtin_memcmp(to, "\1\0\x5e\0\0\xfb", 6) || get16(b + 2) != 5353 || n != 40 + sizeof asked || __builtin_memcmp(p + 40, asked, sizeof asked)) return s_bad++, 1;
+        __builtin_memcpy(q, p, n), __builtin_memcpy(q + n, is, sizeof is), n += sizeof is;
+        q[30] = 0x84, q[35] = 1, q[39] = 3;
+        set16(q + 20, 5353), set16(q + 22, get16(b)), set16(q + 24, n - 20), set16(q + 26, 0);
+        return server_ip(UDP, ROUTER, MINE, q, n - 20), 1;
+    }
     if (__builtin_memcmp(to, ROUTER_MAC, 6) || get32(p + 12) != MINE) return s_bad++, 1;
     if (p[9] == UDP && b[3] == 53) {
         static const uint8_t asked[] = {3, 'w', 'w', 'w', 4, 't', 'e', 's', 't', 0, 0, 1, 0, 1};
@@ -99,6 +109,7 @@ int net_out(const uint8_t *to, int type, const uint8_t *p, uint32_t n) {
         set16(q + 20, 123), set16(q + 22, get16(b)), set16(q + 26, 0);
         return server_ip(UDP, SERVER, MINE, q, n - 20), 1;
     }
+    if (p[9] == TCP && get32(p + 16) == ROUTER && get16(b + 2) == 80) return 1; // the bridge does not pick up
     if (p[9] != TCP || get32(p + 16) != SERVER) return s_bad++, 1;
     uint32_t seq = get32(b + 4), len = n - 20 - (b[12] >> 4) * 4u;
     if (b[13] & RST) return s_late++, 1;
@@ -146,6 +157,11 @@ static void test_net(void) {
     run_net(100);
     CHECK(plat_state(n) == CALL_FAILED && plat_state(plat_open("10.9.8.7", 1)) == CALL_WAIT);
     plat_close(n), plat_close(0), plat_close(1);
+    n = plat_open("_hue._tcp.local", 80);
+    run_net(20);
+    CHECK(lookup("_hue._tcp.local") == ROUTER && calls[n].ip == ROUTER && !s_bad); // not the address elsewhere that came first
+    calls[n].state = NOTHING;
+    CHECK(local("a.local") && !local(".local") && !local("local") && !local("a.localx") && !local("www.test"));
     CHECK(plat_open("", 80) < 0 && plat_open(".a", 80) < 0);
     for (int round = 0; round < 40; round++) {
         loss = round < 2 ? 0 : (uint32_t)round / 4;
@@ -183,7 +199,8 @@ static void test_net(void) {
         random_bytes(junk, len);
         junk[0] = 0x45, set16(junk + 2, len), junk[6] = junk[7] = 0, junk[9] = i & 1 ? UDP : TCP, set32(junk + 16, MINE), set32(junk + 12, ROUTER);
         if (i & 2) set16(junk + 20, i & 4 ? 53 : 67), set16(junk + 22, i & 4 ? calls[0].here : 68), set16(junk + 26, 0), set16(junk + 24, len - 20), set32(junk + 32, ticket), junk[28] = 2, __builtin_memcpy(junk + 56, MY_MAC, 6), set32(junk + 264, 0x63825363);
-        if (i % 1000 == 0) plat_close(0), plat_open("other.test", 80);
+        if (i & 8 && i & 4) set16(junk + 20, 5353);
+        if (i % 1000 == 0) plat_close(0), plat_open(i % 2000 ? "other.test" : "_x._tcp.local", 80);
         if (i & 4) set16(junk + 28, calls[0].una), junk[30] |= 0x80, junk[31] = 0, junk[32] = junk[34] = 0;
         set16(junk + 10, 0), set16(junk + 10, ~sum(junk, 20, 0));
         net_in(ROUTER_MAC, i % 50 ? 0x800 : 0x806, junk, len);

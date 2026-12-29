@@ -2,10 +2,10 @@
 #include "gfx.h"
 #include "plat.h"
 
-enum { CW = 285, CH = 268, TOP = 216, GAP = 20, COLS = 4, N = 7, OTHER = -1, X0 = (W - COLS * CW - (COLS - 1) * GAP) / 2 };
+enum { CW = 285, CH = 268, TOP = 216, GAP = 20, COLS = 4, N = 8, OTHER = -1, X0 = (W - COLS * CW - (COLS - 1) * GAP) / 2 };
 static const struct { int app; const char *name; uint32_t color; } cards[N] = {
     {WEB, "Web", 0xe8643c}, {CLOCK, "Clock", 0x3d5afe}, {WEATHER, "Weather", 0x1f9bd6}, {G2048, "2048", 0xf2a33a},
-    {MONITOR, "System", 0x1fa37a}, {CODE, "Code", 0x8a4fd8}, {OTHER, "", 0x5a6478}}; // the last only where there is another system
+    {MONITOR, "System", 0x1fa37a}, {CODE, "Code", 0x8a4fd8}, {SNAKE, "Snake", 0x2fa84f}, {OTHER, "", 0x5a6478}}; // the last only where there is another system
 static uint64_t sure_until; // the last card asks for a second tap
 enum { GEAR = 100, GX = W - X0 - 84, GY = 82, GS = 84 }; // the settings button, next to the date
 static int pressed = -1, shown_minute, changed = -1; // changed: a card to redraw by itself
@@ -87,6 +87,10 @@ static void icon(int app, int cx, int cy) {
             float a = i / 5.0f, b = (i + 1) / 5.0f;
             gfx_line(cx + s * 30 * (1 - a * a), cy + 57 * a, cx + s * 30 * (1 - b * b), cy + 57 * b, 7, 0xffffff, 255);
         }
+    } else if (app == SNAKE) { // a snake, curling to an apple
+        static const uint8_t px[6][2] = {{0, 2}, {1, 2}, {2, 2}, {2, 1}, {2, 0}, {3, 0}};
+        for (int i = 0; i < 6; i++) gfx_round(cx - 72 + px[i][0] * 36, cy - 36 + px[i][1] * 36, 32, 32, 10, i == 5 ? 0xfff176 : 0xffffff, 255);
+        gfx_round(cx + 44, cy + 28, 30, 30, 15, 0xff4d5e, 255);
     } else if (app == MONITOR) {
         static const uint8_t h[5] = {44, 78, 60, 112, 92};
         for (int i = 0; i < 5; i++) gfx_round(cx - 72 + i * 30, cy + 62 - h[i], 22, h[i], 8, 0xffffff, i == 3 ? 255 : 190);

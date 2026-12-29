@@ -211,6 +211,37 @@ int main(int argc, char **argv) {
         app_draw(now);
     }
 
+    // Snake: its card opens it, a swipe starts it, it ends at the wall, and the best score is kept.
+    app_start(HOME, now);
+    app_draw(now);
+    shot(dir, "home_snake");
+    TAP(792, 640);
+    app_draw(now);
+    CHECK(app_current() == SNAKE);
+    shot(dir, "snake_ready");
+    app_touch(DOWN, 800, 400, now), app_touch(MOVE, 700, 400, now), app_touch(UP, 700, 400, now); // left: into itself, ignored
+    app_draw(now += 1000000);
+    CHECK(!snake_over());
+    app_touch(DOWN, 800, 400, now), app_touch(MOVE, 900, 400, now), app_touch(UP, 900, 400, now); // right: starts
+    for (int i = 0; i < 6; i++) app_draw(now += 160000);
+    app_touch(DOWN, 800, 400, now), app_touch(MOVE, 800, 500, now), app_touch(UP, 800, 500, now); // down
+    for (int i = 0; i < 3; i++) app_draw(now += 160000);
+    app_touch(DOWN, 800, 400, now), app_touch(MOVE, 700, 400, now), app_touch(UP, 700, 400, now); // left
+    for (int i = 0; i < 2; i++) app_draw(now += 160000);
+    app_touch(DOWN, 800, 400, now), app_touch(MOVE, 800, 300, now), app_touch(UP, 800, 300, now); // up: into the neck? it is going left, so fine
+    app_draw(now += 160000);
+    shot(dir, "snake_playing");
+    CHECK(!snake_over());
+    for (int i = 0; i < 40 && !snake_over(); i++) app_draw(now += 160000); // straight up into the wall
+    CHECK(snake_over());
+    app_draw(now += 160000);
+    shot(dir, "snake_over");
+    TAP(200, 690); // new game
+    app_draw(now);
+    CHECK(!snake_over());
+    app_start(HOME, now);
+    app_draw(now);
+
     test_web(dir, now);
     test_hub(dir, now);
 

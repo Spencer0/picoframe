@@ -20,7 +20,7 @@ os.chdir(ROOT)
 src = [p for p in glob.glob("os/core/*.c") if os.path.basename(p) not in ("web.c", "hub.c")]
 src += ["os/core/font.S", "os/plat/host.c", "os/plat/web_test.c", "os/plat/hub_test.c"]
 subprocess.run([cc, "-O1", "-Wall", "-Wextra", "-D_CRT_SECURE_NO_WARNINGS", "-Ios/core", "-fsanitize=undefined",
-                "-fsanitize-trap=undefined", *src, "-o", exe], check=True)
+                "-fsanitize-trap=undefined", *src, "-o", exe] + ([] if os.name == "nt" else ["-lm"]), check=True)
 failed = subprocess.run([exe, "."], cwd=out).returncode
 try:
     from PIL import Image

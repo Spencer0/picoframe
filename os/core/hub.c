@@ -14,6 +14,8 @@ enum { IDLE, ASKING, READING, STOPPING, STOPPED, FETCHING }; // what the request
 static struct { char key[200], repo[100]; int issue; uint32_t ran_low, ran_high; } us; // ran: the last build we started, as the number of its comment
 static int loaded, doing, request, working, again, opened, want_latest, failures;
 static uint64_t next_at, since, seen; // seen: the newest comment shown
+static uint64_t now_id;               // the comment that says what Claude is doing. It grows while we watch
+static int now_lines;                 // of it shown
 static uint64_t build;                // the comment that says a build is ready
 static char pending[420];             // what was asked and not sent yet
 static char body[1400], address[260], said[TALK];
@@ -133,6 +135,15 @@ static void show(char kind, char *s) { // line by line, leaving out what only lo
     }
 }
 
+static void show_steps(char *s) { // the lines that are new, and not too many at once
+    int n = 0, first;
+    for (const char *p = s; *p; p++) n += *p == '\n' || !p[1];
+    first = n - 12 > now_lines ? n - 12 : now_lines;
+    for (int i = 0; i < first && *s; s++) i += *s == '\n';
+    if (n > first) show('K', s);
+    if (n > now_lines) now_lines = n; // the short version that stays behind is no news
+}
+
 static void on_talk(const char *s) { // a list of comments, the oldest first
     char who[60], owner[100];
     int n = 0;
@@ -145,7 +156,12 @@ static void on_talk(const char *s) { // a list of comments, the oldest first
         const char *user = json_member(s, "user");
         json_text(user ? json_member(user, "login") : 0, who, sizeof who);
         int bot = same(who, "github-actions[bot]");
-        if (id > seen && (bot || same(who, owner))) { // anyone may write there; only these two count
+        if (bot && id && id >= seen) json_text(json_member(s, "body"), said, TALK);
+        if (bot && id && id >= seen && begins(said, "NOW\n")) {
+            if (id != now_id) now_id = id, now_lines = 0;
+            seen = id;
+            show_steps(said + 4);
+        } else if (id > seen && (bot || same(who, owner))) { // anyone may write there; only these two count
             json_text(json_member(s, "body"), said, TALK);
             seen = id;
             if (!bot) {
@@ -221,7 +237,7 @@ static void answered(uint64_t now) {
 
 void hub_open(void) {
     if (!hub_ready() || opened) return;
-    opened = 1, seen = 0;
+    opened = 1, seen = now_id = 0;
     if (us.issue) again = 1, next_at = 0, working = 1, status("Reading the conversation");
 }
 
@@ -235,7 +251,7 @@ void hub_ask(const char *text) {
 
 void hub_new(void) {
     load();
-    us.issue = 0, seen = 0, working = 0, again = 0, build = 0;
+    us.issue = 0, seen = now_id = 0, working = 0, again = 0, build = 0;
     keep();
 }
 

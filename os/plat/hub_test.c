@@ -103,6 +103,24 @@ void test_hub(const char *dir, uint64_t now) {
     CHECK(strstr(asked.url, "/actions/runs/17000000001/cancel") && !strcmp(asked.method, "POST"));
     REPLY(202, "{}");
 
+    // What Claude is doing: one comment that grows. Only what is new shows, and the short one at the end does not.
+    hub_ask("Draw"), STEP(), REPLY(201, "{}");
+    now += 6000000, STEP(), told[0] = 0;
+    REPLY(200, "[" BOT("4000000010", "FAILED\\nNo") "," BY("Spencer0", "4000000011", "Draw") "," BOT("4000000012", "NOW\\nGetting ready\\nReading os/core/app.c") "]");
+    CHECK(working && strstr(told, "K Getting ready|K Reading os/core/app.c|") && !strstr(told, "NOW"));
+    now += 6000000, STEP(), told[0] = 0;
+    REPLY(200, "[" BOT("4000000012", "NOW\\nGetting ready\\nReading os/core/app.c\\nWriting os/core/draw.c\\nRunning the tests") "]");
+    CHECK(strstr(told, "K Writing os/core/draw.c|K Running the tests|") && !strstr(told, "Getting") && !strstr(told, "app.c"));
+    STEP(), shot(dir, "code_steps");
+    now += 6000000, STEP(), told[0] = 0;
+    REPLY(200, "[" BOT("4000000012", "NOW\\nRead 1 files, changed 1") "," BOT("4000000013", "DONE\\nIt draws.") "]");
+    CHECK(!working && !strstr(told, "Read 1") && strstr(told, "T It draws.|"));
+    char steps[400];
+    int at = 0;
+    for (int i = 0; i < 30; i++) at += sprintf(steps + at, "s%d\n", i);
+    told[0] = 0, now_lines = 0, show_steps(steps);
+    CHECK(!strstr(told, "s17|") && strstr(told, "K s18|") && strstr(told, "K s29|") && now_lines == 30);
+
     // Refused, and no connection: said once, and asked only once.
     int n = asked.n;
     hub_ask("Hello"), STEP(), REPLY(401, "{}"), STEP(), STEP();
@@ -113,10 +131,10 @@ void test_hub(const char *dir, uint64_t now) {
     CHECK(asked.n == n + 2 && !working);
 
     // Damaged answers: nothing may be read past the end.
-    static const char *const bits[] = {"[", "]", "{", "}", "\"", "\\", ":", ",", "\"id\":", "\"body\":\"", "\"user\":", "{\"login\":\"github-actions[bot]\"}", "99999999999", "READY", "\\u20", " "};
+    static const char *const bits[] = {"[", "]", "{", "}", "\"", "\\", ":", ",", "\"id\":", "\"body\":\"", "\"user\":", "{\"login\":\"github-actions[bot]\"}", "99999999999", "READY", "NOW\\n", "\\u20", " "};
     for (int round = 0; round < 3000; round++) {
         int k = snprintf(answer, sizeof answer, "[{");
-        for (int i = rand() % 200; i > 0; i--) k += snprintf(answer + k, 40, "%s", bits[rand() % 16]);
+        for (int i = rand() % 200; i > 0; i--) k += snprintf(answer + k, 40, "%s", bits[rand() % 17]);
         told[0] = 0, on_talk(answer);
     }
     hub_new(), hub_key(""), build = 0, working = 0;

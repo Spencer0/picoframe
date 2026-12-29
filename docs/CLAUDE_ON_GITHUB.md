@@ -33,6 +33,8 @@ it. It only opens this one repository. Take it back on GitHub at any time.
 - Settings, Apps: an app that is off is not on the home screen, and stays off in newer versions.
 - One that hangs restarts by itself. One with a mistake that still runs, before it is stored: switch the frame
   off and on. After that: switch it off within a minute of starting, three times, and it is left alone.
+- While Claude works, the Code app shows each step: the files it reads and changes, the tests, the build.
+  tools-src/progress.py keeps one comment, that begins with NOW, up to date for that.
 - It restarts into a new system only while the Code app is open.
 - Only the owner's requests count, both in the workflow and on the frame. Requests and answers in a
   public repository can be read by everyone.

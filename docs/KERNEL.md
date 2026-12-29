@@ -1,0 +1,58 @@
+# Our own kernel
+
+**Status: runs the whole OS in the emulator. Not yet tried on the frame.** 1.4 MB with every
+app, against 6.8 MB for the maker's Linux alone.
+
+```powershell
+python -I tools-src\mkkernel.py test    # run it on this PC, with faults too
+.\loop\fr.ps1 kernel-check              # build it and check the slot, writing nothing
+.\loop\fr.ps1 kernel                    # WRITES it to the recovery slot and starts it once
+.\loop\fr.ps1 kernel-log                # afterwards: what it did
+```
+
+The working OS stays in the main slot. The kernel asks for a normal start before it does
+anything else, so any restart leads back there: hold the screen for 4 seconds for the
+report and 4 more to leave, hold the power button, or pull the plug. A crash shows itself
+for 12 seconds and restarts, no touch chip restarts after 30, and a hang is ended by the
+watchdog. `kernel` replaces the spare copy of the working OS; `install` puts it back.
+
+## What works
+
+| Part | State |
+| --- | --- |
+| Screen, all five apps, turning over | runs in the emulator against a model of the chips |
+| Touch, motion sensor, power button, watchdog | same |
+| Storage | none: scores last until power is off |
+| Clock | starts from the time the image was built, as the frame has no clock chip |
+| USB | none, so no bridge: Weather and Code show "not connected" |
+| Wi-Fi | none. The chip is a Rockchip RK915: needs the maker's firmware, an SDIO driver, WPA and TCP/IP |
+| Other three cores, processor speed | not used; it runs at whatever speed U-Boot leaves |
+
+The emulator proves our logic, not the maker's hardware. `os/kernel/model.c` is written from
+the same reading of the maker's code as the drivers, so a misreading would pass in both.
+Its speeds mean nothing for the frame.
+
+## Quick touch
+
+- **The maker's touch code is slow on purpose.** Run by itself in the emulator, it held back
+  the first two readings of a movement and then stayed several behind. We read the chip
+  directly instead. Its positions are the screen's divided by 1.25, the same way round.
+- An answer to a touch is drawn straight into the picture on show, without waiting for the
+  next of the panel's 34 frames a second. Animations do wait, so they do not tear.
+- Only the pressed card or button is redrawn (`gfx_clip`).
+
+## Facts, from the maker's kernel in our backup
+
+- U-Boot loads us at 0x60408000. We move to 0x70000000. RAM is 1 GB from 0x60000000.
+- Restart: PMU+0x38 = 0x5242c300 (normal; ...03 recovery, ...01 loader), PMU+0x3c = 0,
+  CRU+0x40 = 0x11010000, CRU+0x104 = 0xeca8. PMU 0x100a0000, CRU 0x20000000.
+- Screen controller 0x1010e000. 0x00 control, 0x20 picture address, 0x30 line length, 0x34
+  and 0x38 sizes, 0x3c position (40, 16), 0x40 and 0x44 scale (0x1000 is 1), 0x90 = 1 applies.
+  0x10: bit 1 is set at each frame, bit 9 clears it. Address translation unit at 0x300.
+- Touch: GSL3673 at address 0x40 on I2C0 (0x20072000). Reset is GPIO2 C2, ready is GPIO2 C3.
+  Its program (20 KB) must be sent at every start; `tools-src/touchfw.py` takes it from the
+  backup, and it stays out of git. Fingers are at 0x80; 0xb0 reads 5a5a5a5a when it is well.
+- Motion sensor at 0x26 on the same bus: Y is register 4, 1024 counts to 1 g, negative upright.
+- GPIO2 B5 must stay high or the frame switches off. The power button is GPIO2 B6, low when pressed.
+- The log is at 0x7f100000, where Linux looked for its last log. It picks that place at each
+  start, so it may miss ours. The report on the screen does not depend on it.

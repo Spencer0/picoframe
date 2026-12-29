@@ -118,4 +118,5 @@ def main():
           len(pack(stock, kernel, ramdisk, second)) / 1e6, hashlib.md5(img).hexdigest()))
 
 
-main()
+if __name__ == "__main__":
+    main()

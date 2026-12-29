@@ -15,6 +15,7 @@ then move the same code to bare metal.
 - `bridge/`: the PC side: weather, the time and the coding agent.
 - `os/`: the home screen and its apps. `core/` is portable, `plat/` is per machine.
 - `os/boot/`: startup without Android. See [docs/BOOT.md](docs/BOOT.md).
+- `os/kernel/`: our own kernel, without Linux. See [docs/KERNEL.md](docs/KERNEL.md).
 - `loop/`: the edit-run loop.
 - `tools-src/rkread.py`: read-only client for the USB recovery mode.
 - `CUSTOM_OS_PLAN.md`: the full plan. Written before testing; the README and docs win where they differ.
@@ -54,7 +55,7 @@ The same apps in a window on this PC, with the mouse as the finger. Press F to t
 frame over. It has its own saves in `build/sim`. For weather and Code, also run
 `python bridge\bridge.py sim`; it runs beside the frame's bridge. Close the window
 before building again. Speed, touch feel and startup still need the real frame, and the
-bare metal stage will need a chip emulator instead.
+bare metal kernel has its own emulator: [docs/KERNEL.md](docs/KERNEL.md).
 
 ## The PC bridge
 

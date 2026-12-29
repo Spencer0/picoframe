@@ -8,7 +8,9 @@ enum { W = 1280, H = 800 };
 enum { LEFT, CENTER, RIGHT };
 
 extern uint32_t *gfx_px; // 800x1280 portrait memory, as the panel scans it
-extern int gfx_left;     // nothing left of this is drawn or copied to the screen; reset to 0 each frame
+// Only what is inside this box is drawn or copied to the screen. Whole screen at each new frame.
+extern int gfx_left, gfx_top, gfx_right, gfx_bottom;
+void gfx_clip(int left, int top, int right, int bottom);
 
 void gfx_gradient(uint32_t top, uint32_t bottom); // whole screen, dithered
 void gfx_fill(int x, int y, int w, int h, uint32_t c, int a);

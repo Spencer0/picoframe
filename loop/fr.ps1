@@ -9,8 +9,11 @@
 #   loop\fr.ps1 install                          WRITE it to the recovery slot, then start it once
 #   loop\fr.ps1 keep                             WRITE that same image to the main slot, for every power-on
 #   loop\fr.ps1 keep-check                       the same checks as keep, without writing
+#   loop\fr.ps1 kernel-check                     build our own kernel and do everything 'kernel' does, except writing
+#   loop\fr.ps1 kernel                           WRITE our own kernel to the recovery slot, then start it once
+#   loop\fr.ps1 kernel-log                       what our kernel did, once the frame is back in the working OS
 #   loop\fr.ps1 frameo                           WRITE Frameo's startup back to both slots, and start it
-param([Parameter(Mandatory)][ValidateSet('run', 'log', 'stock', 'sim', 'image', 'check', 'install', 'keep', 'keep-check', 'frameo')][string]$Do, [string]$Source,
+param([Parameter(Mandatory)][ValidateSet('run', 'log', 'stock', 'sim', 'image', 'check', 'install', 'keep', 'keep-check', 'kernel', 'kernel-check', 'kernel-log', 'frameo')][string]$Do, [string]$Source,
       [Parameter(ValueFromRemainingArguments)][string[]]$AppArgs)
 $adb = "$env:LOCALAPPDATA\Android\Sdk\platform-tools\adb.exe"
 $cc = "$env:LOCALAPPDATA\Android\Sdk\ndk\26.3.11579264\toolchains\llvm\prebuilt\windows-x86_64\bin\clang.exe"
@@ -41,12 +44,17 @@ if ($Do -in 'image', 'check', 'install') {
     if ($LASTEXITCODE -or $Do -eq 'image') { exit $LASTEXITCODE }
 }
 
+if ($Do -in 'kernel', 'kernel-check') {
+    python -I "$root\tools-src\mkkernel.py"
+    if ($LASTEXITCODE) { exit 1 }
+}
 
 if ("$(& $adb get-state)".Trim() -notin 'device', 'recovery') { 'Frame is not connected.'; exit 1 }
+if ($Do -eq 'kernel-log') { & $adb shell 'su 0 cat /proc/last_kmsg' | Set-Content "$root\build\kernel-last.log" -Encoding utf8; Get-Content "$root\build\kernel-last.log" -TotalCount 400; exit 0 }
 if ($Do -eq 'log') { & $adb shell "cat $d/app.log"; exit 0 }
 & $adb shell "mkdir -p $d"
 & $adb push "$PSScriptRoot\start.sh" "$PSScriptRoot\stock.sh" "$d/" | Out-Null
-if ($Do -in 'check', 'install', 'keep-check', 'keep', 'frameo') {
+if ($Do -in 'check', 'install', 'keep-check', 'keep', 'kernel', 'kernel-check', 'frameo') {
     # Checks or writes one slot. Returns only if it went well.
     function Set-Slot($slot, $mode, $img) {
         $md5 = (Get-FileHash -Algorithm MD5 $img).Hash.ToLower()
@@ -60,6 +68,13 @@ if ($Do -in 'check', 'install', 'keep-check', 'keep', 'frameo') {
     switch ($Do) {
         'check' { Set-Slot recovery check $ours }
         'install' { Set-Slot recovery write $ours; 'Restarting into our OS.'; & $adb reboot recovery }
+        'kernel-check' { Set-Slot recovery check "$root\build\kernel.img" }
+        'kernel' {
+            Set-Slot recovery write "$root\build\kernel.img"
+            'Starting our kernel. USB goes quiet while it runs. To leave it: hold the screen for 4 seconds, twice.'
+            'The spare copy of the working OS is gone until the next: loop\fr.ps1 install'
+            & $adb reboot recovery
+        }
         'keep-check' { Set-Slot boot check $ours }
         'keep' { Set-Slot boot write $ours; 'It will start at every power-on now.' }
         'frameo' {

@@ -7,7 +7,14 @@ typedef struct { uint16_t first, lo, hi, cap; } Font;
 
 extern const uint8_t font_bin[];
 uint32_t *gfx_px;
-int gfx_left;
+int gfx_left, gfx_top, gfx_right = W, gfx_bottom = H;
+
+void gfx_clip(int left, int top, int right, int bottom) {
+    gfx_left = left < 0 ? 0 : left;
+    gfx_top = top < 0 ? 0 : top;
+    gfx_right = right > W ? W : right;
+    gfx_bottom = bottom > H ? H : bottom;
+}
 
 // One landscape column is one run of memory: down the screen is +1.
 static inline uint32_t *col(int x) { return gfx_px + (W - 1 - x) * H; }
@@ -28,28 +35,29 @@ static float root(float v) { return v <= 0 ? 0 : __builtin_sqrtf(v); }
 void gfx_gradient(uint32_t top, uint32_t bottom) {
     static const uint8_t bayer[4][4] = {{0, 8, 2, 10}, {12, 4, 14, 6}, {3, 11, 1, 9}, {15, 7, 13, 5}};
     int x0 = gfx_left;
-    for (int k = 0; k < 4; k++) {
+    for (int k = 0; k < 4 && x0 + k < gfx_right; k++) {
         uint32_t *p = col(x0 + k);
-        for (int y = 0; y < H; y++) {
+        for (int y = gfx_top; y < gfx_bottom; y++) {
             uint32_t c = 0;
             for (int s = 0; s < 24; s += 8) {
                 int a = (top >> s) & 255, b = (bottom >> s) & 255;
-                int v = a * 256 + (b - a) * 256 * y / (H - 1) + bayer[k][y & 3] * 16;
+                int v = a * 256 + (b - a) * 256 * y / (H - 1) + bayer[(x0 + k) & 3][y & 3] * 16;
                 v >>= 8;
                 c |= (uint32_t)(v > 255 ? 255 : v) << s;
             }
             p[y] = c;
         }
     }
-    for (int x = x0 + 4; x < W; x++) __builtin_memcpy(col(x), col(x0 + ((x - x0) & 3)), H * 4);
+    for (int x = x0 + 4; x < gfx_right; x++)
+        __builtin_memcpy(col(x) + gfx_top, col(x0 + ((x - x0) & 3)) + gfx_top, (gfx_bottom - gfx_top) * 4);
 }
 
 void gfx_fill(int x, int y, int w, int h, uint32_t c, int a) {
     int x1 = x + w, y1 = y + h;
     if (x < gfx_left) x = gfx_left;
-    if (y < 0) y = 0;
-    if (x1 > W) x1 = W;
-    if (y1 > H) y1 = H;
+    if (y < gfx_top) y = gfx_top;
+    if (x1 > gfx_right) x1 = gfx_right;
+    if (y1 > gfx_bottom) y1 = gfx_bottom;
     uint32_t t = a256(a);
     for (; x < x1; x++) {
         uint32_t *p = col(x);
@@ -59,14 +67,14 @@ void gfx_fill(int x, int y, int w, int h, uint32_t c, int a) {
 }
 
 static inline void dot(int x, int y, uint32_t c, float cover, int a) {
-    if (cover <= 0 || x < gfx_left || y < 0 || x >= W || y >= H) return;
+    if (cover <= 0 || x < gfx_left || y < gfx_top || x >= gfx_right || y >= gfx_bottom) return;
     if (cover > 1) cover = 1;
     uint32_t *p = col(x) + y;
     *p = blend(*p, c, (uint32_t)(cover * a256(a)));
 }
 
 void gfx_round(int x, int y, int w, int h, int r, uint32_t c, int a) {
-    if (w <= 0 || h <= 0) return;
+    if (w <= 0 || h <= 0 || x >= gfx_right || x + w <= gfx_left || y >= gfx_bottom || y + h <= gfx_top) return;
     if (r > w / 2) r = w / 2;
     if (r > h / 2) r = h / 2;
     gfx_fill(x + r, y, w - 2 * r, h, c, a);
@@ -96,15 +104,18 @@ void gfx_line(float x0, float y0, float x1, float y1, float width, uint32_t c, i
         }
 }
 
-// Columns are stored right to left, so the pixels from gfx_left on come first.
+// Columns are stored right to left, so the box is copied from its right edge.
 // Both ways write upwards through screen memory, the way the panel scans it.
 void gfx_copy(uint32_t *screen, int flipped) {
     // The top byte is opacity on some screens, so make every pixel solid.
-    int n = (W - gfx_left) * H;
-    uint32_t *restrict d = flipped ? screen + W * H - n : screen;
-    const uint32_t *restrict s = gfx_px;
-    if (flipped) for (int i = 0; i < n; i++) d[i] = s[n - 1 - i] | 0xff000000;
-    else for (int i = 0; i < n; i++) d[i] = s[i] | 0xff000000;
+    int n = gfx_bottom - gfx_top;
+    for (int k = 0; k < gfx_right - gfx_left; k++) {
+        int x = flipped ? gfx_left + k : gfx_right - 1 - k;
+        const uint32_t *restrict s = col(x) + gfx_top;
+        uint32_t *restrict d = flipped ? screen + x * H + H - gfx_bottom : screen + (W - 1 - x) * H + gfx_top;
+        if (flipped) for (int i = 0; i < n; i++) d[i] = s[n - 1 - i] | 0xff000000;
+        else for (int i = 0; i < n; i++) d[i] = s[i] | 0xff000000;
+    }
 }
 
 void gfx_crescent(float cx, float cy, float r, uint32_t c, int a) {
@@ -141,10 +152,11 @@ int gfx_text(int font, int x, int baseline, int align, const char *s, uint32_t c
         const Glyph *g = glyph(&fonts[font], *s);
         if (!g) continue;
         const uint8_t *m = font_bin + g->off;
-        int top = baseline + g->oy, j0 = top < 0 ? -top : 0, j1 = top + g->h > H ? H - top : g->h;
+        int top = baseline + g->oy, j0 = top < gfx_top ? gfx_top - top : 0;
+        int j1 = top + g->h > gfx_bottom ? gfx_bottom - top : g->h;
         for (int i = 0; i < g->w; i++, m += g->h) {
             int px = x + g->ox + i;
-            if (px < gfx_left || px >= W) continue;
+            if (px < gfx_left || px >= gfx_right) continue;
             uint32_t *p = col(px) + top;
             for (int j = j0; j < j1; j++)
                 if (m[j]) p[j] = blend(p[j], c, (a256(m[j]) * t) >> 8);

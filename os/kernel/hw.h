@@ -1,0 +1,52 @@
+// What the parts of the kernel share.
+#pragma once
+#include <stddef.h>
+#include <stdint.h>
+#include "board.h"
+
+#define dsb() __asm__ volatile("dsb" ::: "memory")
+#define isb() __asm__ volatile("isb" ::: "memory")
+
+void *memcpy(void *restrict, const void *restrict, size_t);
+void *memset(void *, int, size_t);
+size_t strlen(const char *);
+
+uint64_t now_us(void);
+void wait_us(uint32_t us);
+void klog(const char *f, ...); // %s, %d, %u, %x (always 8 digits), %c
+
+// The emulator can be built to misbehave: 1 no touch chip, 2 it stops once, 3 a crash.
+#ifndef TEST
+#define TEST 0
+#endif
+
+// The chip's registers. With -DVIRT, model.c plays the part of the chip.
+#ifdef VIRT
+uint32_t rd(uint32_t a);
+void wr(uint32_t a, uint32_t v);
+void model_start(void);
+#else
+static inline uint32_t rd(uint32_t a) { return *(volatile uint32_t *)a; }
+static inline void wr(uint32_t a, uint32_t v) { *(volatile uint32_t *)a = v; }
+#endif
+
+// frame.c: the frame's devices
+enum { CRU = 0x20000000, GRF = 0x20008000, PMU = 0x100a0000, WDT = 0x2004c000, PWM = 0x20050000, TIMER5 = 0x200440a0,
+       VOP = 0x1010e000, GPIO2 = 0x20084000, I2C = 0x20072000 };
+
+void aim_for_linux(void);
+__attribute__((noreturn)) void restart(void);
+void watchdog_start(void);
+void watchdog_kick(void);
+int watchdog_runs(void);
+void pins_start(void);
+void screen_start(uint32_t *picture);
+int frame_signal(int forget); // 1 if a new frame has begun since the signal was last forgotten
+int button(void);             // 0, 1 after a short press, 2 once held for a second and a half
+
+enum { TOUCH_STARTING, TOUCH_OK, TOUCH_FAILED };
+extern int touch_state;
+void touch_poll(void);  // call as often as possible; reports through on_touch
+int tilt_read(int *up); // 1 if it has a new reading: 1000 upright, -1000 upside down
+void on_touch(int type, int x, int y, uint64_t t); // as if the frame stands upright; t: when we first knew
+void dump(const char *name, uint32_t base, int bytes);

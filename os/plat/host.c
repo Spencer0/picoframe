@@ -267,7 +267,33 @@ int main(int argc, char **argv) {
     gfx_copy(part, 0);
     for (int i = 0; i < W * H; i++) bad += part[i] != (i < (W - 500) * H ? gfx_px[i] | 0xff000000 : 0);
     CHECK(!bad);
-    gfx_left = 0;
+    // A pressed card is redrawn by itself. It must match a full redraw, and touch nothing else.
+    gfx_clip(0, 0, W, H);
+    app_start(HOME, now);
+    app_draw(now);
+    memcpy(scr, gfx_px, W * H * 4);
+    app_touch(DOWN, 600, 300, now);
+    CHECK(app_draw(now) == 1 && gfx_right - gfx_left == 380 && gfx_bottom - gfx_top == 268);
+    int same = 0;
+    for (int i = 0; i < W * H; i++) {
+        int x = W - 1 - i / H, y = i % H;
+        if (hits(x, y, gfx_left, gfx_top, gfx_right - gfx_left, gfx_bottom - gfx_top)) same += gfx_px[i] == scr[i];
+        else bad += gfx_px[i] != scr[i];
+    }
+    CHECK(!bad && same < 380 * 268 / 2);
+    memcpy(part, gfx_px, W * H * 4);
+    app_redraw();
+    app_draw(now);
+    CHECK(!memcmp(part, gfx_px, W * H * 4));
+    app_touch(MOVE, 5, 700, now);
+    CHECK(app_draw(now) == 1 && !memcmp(scr, gfx_px, W * H * 4) && app_draw(now) == 0);
+    app_start(CLOCK, now);
+    app_draw(now);
+    app_touch(DOWN, 60, 60, now);
+    CHECK(app_draw(now) == 1 && gfx_right == 136 && app_draw(now) == 1 && gfx_right == W);
+    app_touch(UP, 600, 600, now);
+    app_draw(now);
+    gfx_clip(0, 0, W, H);
     printf("%d moves played, %d checks, %d failed\n", moves, checks, fails);
     return fails != 0;
 }

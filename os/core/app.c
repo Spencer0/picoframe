@@ -3,7 +3,7 @@
 
 static const App *const apps[] = {&home_app, &clock_app, &g2048_app, &weather_app, &monitor_app, &code_app};
 const char *const app_names[APPS] = {"home", "clock", "2048", "weather", "monitor", "code"};
-static int cur, next = -1, force, home_down;
+static int cur, next = -1, force, corner, home_down;
 
 int hits(int x, int y, int rx, int ry, int rw, int rh) { return x >= rx && x < rx + rw && y >= ry && y < ry + rh; }
 
@@ -78,7 +78,7 @@ void app_touch(int type, int x, int y, uint64_t now) {
         int in = hits(x, y, 0, 0, 136, 136);
         if (type == DOWN && in) {
             home_down = 1;
-            force = 1;
+            corner = 1;
         }
         if (home_down) {
             if (type == UP) {
@@ -95,8 +95,13 @@ void app_touch(int type, int x, int y, uint64_t now) {
 int app_draw(uint64_t now) {
     if (next >= 0) app_start(next, now);
     int f = force;
-    gfx_left = 0;
+    gfx_clip(0, 0, W, H);
     force = 0;
+    if (corner && !f) { // show the pressed home button at once, and the rest one frame later
+        gfx_clip(0, 0, 136, 136);
+        f = force = 1;
+    }
+    corner = 0;
     int drew = apps[cur]->draw(now, f);
     if (drew && home_down) draw_home_button(255, 1);
     return drew;

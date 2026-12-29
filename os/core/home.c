@@ -6,7 +6,7 @@ enum { CW = 380, CH = 268, TOP = 216, GAP = 24, N = 5, X0 = (W - 3 * CW - 2 * GA
 static const struct { int app; const char *name; uint32_t color; } cards[N] = {
     {CLOCK, "Clock", 0x3d5afe}, {WEATHER, "Weather", 0x1f9bd6}, {G2048, "2048", 0xf2a33a},
     {MONITOR, "System", 0x1fa37a}, {CODE, "Code", 0x8a4fd8}};
-static int pressed = -1, shown_minute;
+static int pressed = -1, shown_minute, changed = -1; // changed: a card to redraw by itself
 
 static const char *const days[] = {"Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"};
 static const char *const months[] = {"January", "February", "March", "April", "May", "June", "July",
@@ -35,7 +35,7 @@ static int card_at(int x, int y) {
 
 static void open(uint64_t now) {
     (void)now;
-    pressed = -1;
+    pressed = changed = -1;
     shown_minute = -1;
 }
 
@@ -48,7 +48,9 @@ static void touch(int type, int x, int y, uint64_t now) {
         if (pressed >= 0 && at == pressed) app_switch(cards[at].app);
         pressed = -1;
     }
-    if (pressed != was) shown_minute = -1;
+    if (pressed == was) return;
+    if (changed >= 0 || (pressed >= 0 && was >= 0)) shown_minute = -1; // two cards at once
+    changed = pressed >= 0 ? pressed : was;
 }
 
 static void icon(int app, int cx, int cy) {
@@ -83,7 +85,10 @@ static int draw(uint64_t now, int force) {
     Clock c;
     plat_clock(&c);
     int minute = c.hour * 60 + c.min;
-    if (!force && minute == shown_minute) return 0;
+    int only = !force && minute == shown_minute ? changed : -1;
+    if (!force && minute == shown_minute && only < 0) return 0;
+    changed = -1;
+    if (only >= 0) gfx_clip(card_x(only), card_y(only), card_x(only) + CW, card_y(only) + CH);
     shown_minute = minute;
     uint32_t a, b;
     sky(minute, &a, &b);
@@ -96,6 +101,7 @@ static int draw(uint64_t now, int force) {
     date_text(&c, s);
     gfx_text(F_DATE, W - X0, 146, RIGHT, s, 0xffffff, 220);
     for (int i = 0; i < N; i++) {
+        if (only >= 0 && i != only) continue;
         int x = card_x(i), y = card_y(i), in = i == pressed ? 8 : 0;
         gfx_round(x + in, y + in, CW - 2 * in, CH - 2 * in, 44, cards[i].color, i == pressed ? 215 : 255);
         icon(cards[i].app, x + CW / 2, y + 102);

@@ -50,5 +50,5 @@ time zone).
 
 ## Next
 
-Replace the kernel with our own code, starting it from the recovery slot with the working
-OS in the main slot. First the screen, then touch, then storage and USB.
+Our own kernel, without Linux, is built and tested on the PC: [KERNEL.md](KERNEL.md).
+It has not run on the frame yet.

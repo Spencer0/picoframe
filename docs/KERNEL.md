@@ -1,6 +1,7 @@
 # Our own kernel
 
-**Status: runs the whole OS in the emulator. Not yet tried on the frame.** 1.4 MB with every
+**Status: runs on the frame since 28 Dec 2026, from the recovery slot.** Power-on still starts
+the Linux version in the main slot. 1.4 MB with every
 app, against 6.8 MB for the maker's Linux alone.
 
 ```powershell
@@ -20,8 +21,8 @@ watchdog. `kernel` replaces the spare copy of the working OS; `install` puts it 
 
 | Part | State |
 | --- | --- |
-| Screen, all five apps, turning over | runs in the emulator against a model of the chips |
-| Touch, motion sensor, power button, watchdog | same |
+| Screen, touch, opening apps, the report screen | seen working on the frame |
+| Turning over, power button, watchdog, crash screen | only tested in the emulator, against a model of the chips |
 | Storage | none: scores last until power is off |
 | Clock | starts from the time the image was built, as the frame has no clock chip |
 | USB | none, so no bridge: Weather and Code show "not connected" |
@@ -39,6 +40,8 @@ Its speeds mean nothing for the frame.
   directly instead. Its positions are the screen's divided by 1.25, the same way round.
 - An answer to a touch is drawn straight into the picture on show, without waiting for the
   next of the panel's 34 frames a second. Animations do wait, so they do not tear.
+- **Measured on the frame:** presses are answered in 3 to 6 ms, counted from when the touch chip
+  reports. Two answers that redrew the whole screen took 28 ms.
 - Only the pressed card or button is redrawn (`gfx_clip`).
 
 ## Facts, from the maker's kernel in our backup

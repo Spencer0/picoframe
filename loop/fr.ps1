@@ -12,8 +12,11 @@
 #   loop\fr.ps1 kernel-check                     build our own kernel and do everything 'kernel' does, except writing
 #   loop\fr.ps1 kernel                           WRITE our own kernel to the recovery slot, then start it once
 #   loop\fr.ps1 kernel-log                       what our kernel did, once the frame is back in the working OS
+#   loop\fr.ps1 logo-check                       draw our power-on picture and check, without writing
+#   loop\fr.ps1 logo                             WRITE our power-on picture (in the resource partition)
+#   loop\fr.ps1 logo-stock                       WRITE the maker's power-on picture back
 #   loop\fr.ps1 frameo                           WRITE Frameo's startup back to both slots, and start it
-param([Parameter(Mandatory)][ValidateSet('run', 'log', 'stock', 'sim', 'image', 'check', 'install', 'keep', 'keep-check', 'kernel', 'kernel-check', 'kernel-log', 'frameo')][string]$Do, [string]$Source,
+param([Parameter(Mandatory)][ValidateSet('run', 'log', 'stock', 'sim', 'image', 'check', 'install', 'keep', 'keep-check', 'kernel', 'kernel-check', 'kernel-log', 'logo', 'logo-check', 'logo-stock', 'frameo')][string]$Do, [string]$Source,
       [Parameter(ValueFromRemainingArguments)][string[]]$AppArgs)
 $adb = "$env:LOCALAPPDATA\Android\Sdk\platform-tools\adb.exe"
 $cc = "$env:LOCALAPPDATA\Android\Sdk\ndk\26.3.11579264\toolchains\llvm\prebuilt\windows-x86_64\bin\clang.exe"
@@ -49,11 +52,28 @@ if ($Do -in 'kernel', 'kernel-check') {
     if ($LASTEXITCODE) { exit 1 }
 }
 
+if ($Do -like 'logo*') {
+    $say = python -I "$root\tools-src\mklogo.py"
+    $say
+    if ($LASTEXITCODE -or "$say" -notmatch 'head (\w{32}) stock (\w{32}) ours (\w{32})') { exit 1 }
+    $head, $old, $new = $Matches[1..3]
+}
+
 if ("$(& $adb get-state)".Trim() -notin 'device', 'recovery') { 'Frame is not connected.'; exit 1 }
 if ($Do -eq 'kernel-log') { & $adb shell 'su 0 cat /proc/last_kmsg' | Set-Content "$root\build\kernel-last.log" -Encoding utf8; Get-Content "$root\build\kernel-last.log" -TotalCount 400; exit 0 }
 if ($Do -eq 'log') { & $adb shell "cat $d/app.log"; exit 0 }
 & $adb shell "mkdir -p $d"
 & $adb push "$PSScriptRoot\start.sh" "$PSScriptRoot\stock.sh" "$d/" | Out-Null
+if ($Do -like 'logo*') {
+    $img, $want = if ($Do -eq 'logo-stock') { 'logo-stock.img', $old } else { 'logo.img', $new }
+    & $adb push "$root\build\$img" "$d/logo.part" | Out-Null
+    & $adb push "$PSScriptRoot\logo.sh" "$d/" | Out-Null
+    $mode = if ($Do -eq 'logo-check') { 'check' } else { 'write' }
+    $say = & $adb shell "su 0 sh $d/logo.sh $mode $head $old $new $want"
+    $say
+    if ("$say" -notmatch 'LOGO OK') { exit 1 }
+    exit 0
+}
 if ($Do -in 'check', 'install', 'keep-check', 'keep', 'kernel', 'kernel-check', 'frameo') {
     # Checks or writes one slot. Returns only if it went well.
     function Set-Slot($slot, $mode, $img) {

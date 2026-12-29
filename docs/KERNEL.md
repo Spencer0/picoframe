@@ -90,6 +90,8 @@ adb -s picoframe shell wifi scan    # look again; ask with `wifi` two seconds la
   address of a Hue Bridge, however often it moves. `os/core/hue.c` then talks to it with its first, unencrypted
   interface (`/api`). The key it hands out is saved on the chip, unencrypted, and is never logged.
 - Everything is polled: one step of a connection takes at most 30 ms, the signature checks being the longest.
+- `adb shell place 47.6 -122.3 Name` tells the frame where it is. From then on it fetches the weather itself, every
+  half hour and not during a game, and sets its clock to the time zone of that place. The place is saved on the chip.
 - `adb shell get URL` fetches a page and logs how that went. 1.4 MB from GitHub took 1.6 s.
 
 ## Starting another system

@@ -35,6 +35,7 @@ int plat_read(int call, void *p, int n);
 void plat_close(int call);                      // always, also after it failed
 
 uint32_t plat_utc(void);                        // seconds since 1970 in Greenwich, 0 if not known yet
+void plat_zone(int ahead);                      // our clock is this many seconds ahead of Greenwich
 void plat_random(void *out, int n);             // nobody can guess these
 
 const char *plat_run(const void *system, int n); // start this version of ourselves. Returns only if it cannot: why

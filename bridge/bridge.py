@@ -11,7 +11,7 @@ so web pages and other programs cannot talk to the agent.
 The agent may change this whole project, run commands and use the web, so that it can
 rebuild the frame's system while you talk to it. docs/AGENT.md tells it how. Your own
 Claude Code settings and FORBIDDEN below still hold it back. Settings go in
-bridge/config.json: {"place": "Los Angeles"}
+bridge/config.json: {"place": "Los Angeles"} or {"place": "Portland, Maine"}
 """
 import collections
 import glob
@@ -75,7 +75,9 @@ def config():
 
 def find_place():
     name = config().get("place", "Los Angeles")
-    hit = get_json("https://geocoding-api.open-meteo.com/v1/search", {"name": name, "count": 1}).get("results")
+    name, _, state = (s.strip() for s in name.partition(","))
+    hit = get_json("https://geocoding-api.open-meteo.com/v1/search", {"name": name, "count": 20}).get("results") or []
+    hit = [h for h in hit if state.lower() in ("", h.get("admin1", "").lower(), h.get("country", "").lower())]
     if not hit:
         raise ValueError("no place called %r" % name)
     return hit[0]["latitude"], hit[0]["longitude"], hit[0]["name"]

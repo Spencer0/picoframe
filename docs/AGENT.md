@@ -42,7 +42,7 @@ Run these from the repository root:
       hub.c      asking Claude through GitHub. http.c tls.c cipher.c: secure connections
     os/kernel/   our kernel: start.S, kernel.c (main loop), frame.c (screen, touch, sensor), store.c (saves),
                  usb.c (adb), wifi.c (the Wi-Fi chip), join.c (joining a network), net.c (address, names, TCP), model.c (the chips, played in software for the emulator)
-    os/plat/     the same apps on Linux (linux.c), Windows (win.c) and in a test (host.c, web_test.c, hub_test.c, hue_test.c)
+    os/plat/     the same apps on Linux (linux.c), Windows (win.c) and in a test (host.c, web_test.c, hub_test.c, hue_test.c, weather_test.c)
     bridge/      the PC side, which started you: weather, time, this chat. Changes need Spencer to restart it
     docs/KERNEL.md   the hardware facts. Read it before touching os/kernel/. docs/CHECKLIST.md: what is next
 

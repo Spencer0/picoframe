@@ -1,5 +1,8 @@
+// The weather. With a place of its own the frame asks Open-Meteo for it; otherwise the PC bridge tells.
 #include "app.h"
 #include "gfx.h"
+#include "http.h"
+#include "json.h"
 #include "plat.h"
 
 enum { HOURS = 12, DAYS = 6 };
@@ -13,6 +16,9 @@ typedef struct {
 
 static Weather w;
 static int dirty = 1, loaded, was_linked;
+static struct { char lat[12], lon[12], name[40]; } place; // sent to Open-Meteo, and to nobody else
+static int request, failures, was_old; // request: 0 when none is under way
+static uint64_t next_at, came_at;
 
 static const char *next_int(const char *s, int *out) {
     int neg = 0, v = 0, digits = 0;
@@ -29,11 +35,22 @@ static void load(void) {
     loaded = 1;
     if (!plat_load("weather", &w, sizeof w)) __builtin_memset(&w, 0, sizeof w);
     w.place[sizeof w.place - 1] = 0;
+    if (!plat_load("place", &place, sizeof place)) __builtin_memset(&place, 0, sizeof place);
+    place.lat[11] = place.lon[11] = place.name[39] = 0;
+}
+
+static void take(Weather *n) {
+    n->celsius = w.celsius;
+    n->valid = 1;
+    w = *n;
+    plat_save("weather", &w, sizeof w);
+    dirty = 1;
 }
 
 // All the numbers in the order of the struct, then the place name.
 void weather_line(const char *s) {
     load();
+    if (place.lat[0]) return;
     Weather n = {0};
     int *v = &n.when;
     enum { COUNT = 7 + HOURS * 4 + DAYS * 5 };
@@ -43,11 +60,117 @@ void weather_line(const char *s) {
         if (n.d[i].wday < 0 || n.d[i].wday > 6) return;
     while (*s == ' ') s++;
     for (int i = 0; s[i] && i < (int)sizeof n.place - 1; i++) n.place[i] = s[i];
-    n.celsius = w.celsius;
-    n.valid = 1;
-    w = n;
-    plat_save("weather", &w, sizeof w);
-    dirty = 1;
+    take(&n);
+}
+
+static const char *word(const char *s, char *out, int size) { // up to a space; "" if it does not fit
+    int n = 0;
+    while (*s == ' ') s++;
+    for (; *s > ' '; s++) if (n < size) out[n++] = *s;
+    out[n < size ? n : 0] = 0;
+    return s;
+}
+
+int weather_place(const char *s) { // "47.6 -122.3 Name". Nothing: back to what the PC says
+    load();
+    __builtin_memset(&place, 0, sizeof place);
+    s = word(word(s, place.lat, sizeof place.lat), place.lon, sizeof place.lon);
+    while (*s == ' ') s++;
+    for (int i = 0; s[i] >= ' ' && i < 39; i++) place.name[i] = s[i];
+    int good = place.lat[0] && place.lon[0] && place.name[0];
+    for (int k = 0; k < 2; k++) for (const char *p = k ? place.lon : place.lat; *p; p++) if (!((*p >= '0' && *p <= '9') || *p == '.' || *p == '-')) good = 0;
+    if (!good) __builtin_memset(&place, 0, sizeof place);
+    plat_save("place", &place, sizeof place);
+    next_at = came_at = 0, failures = 0;
+    return good;
+}
+
+static int rounded(const char *s) { // a number like -3.7; 0 if there is none
+    int minus = s && *s == '-', v = 0;
+    if (!s) return 0;
+    for (s += minus; *s >= '0' && *s <= '9' && v < 200000000; s++) v = v * 10 + *s - '0';
+    if (*s == '.' && s[1] >= '5' && s[1] <= '9') v++;
+    return minus ? -v : v;
+}
+
+static const char *item(const char *list, int i) { // of an array; 0 if it is not that long
+    if (!list || *list != '[') return 0;
+    for (list = json_blank(list + 1); *list && *list != ']'; list = json_blank(list + 1)) {
+        if (!i--) return list;
+        list = json_blank(json_after(list));
+        if (*list != ',') return 0;
+    }
+    return 0;
+}
+
+static int read_answer(const char *s) { // 1 if all of it was there
+    static const char *const now_names[7] = {"time", "temperature_2m", "apparent_temperature", "relative_humidity_2m", "wind_speed_10m", "weather_code", "is_day"};
+    static const char *const hour_names[4] = {"time", "temperature_2m", "weather_code", "is_day"};
+    static const char *const day_names[5] = {"time", "temperature_2m_max", "temperature_2m_min", "weather_code", "precipitation_probability_max"};
+    const char *offset = json_member(s, "utc_offset_seconds"), *c = json_member(s, "current"), *h = json_member(s, "hourly"), *d = json_member(s, "daily"), *lists[5];
+    if (!offset || !c || !h || !d) return 0;
+    Weather n = {0};
+    int ahead = rounded(offset), first = -1, *v = &n.when;
+    if (ahead < -50400 || ahead > 50400) return 0;
+    for (int i = 0; i < 7; i++) {
+        const char *at = json_member(c, now_names[i]);
+        if (!at) return 0;
+        v[i] = i ? rounded(at) : (int)json_number(at);
+    }
+    for (int k = 0; k < 4; k++) if (!(lists[k] = json_member(h, hour_names[k]))) return 0;
+    for (const char *t; (t = item(lists[0], first + 1)) && (int)json_number(t) <= n.when;) first++;
+    if (first < 0 || !item(lists[0], first + HOURS - 1)) return 0;
+    for (int i = 0; i < HOURS; i++) {
+        n.h[i].hour = (int)(((uint32_t)json_number(item(lists[0], first + i)) + (uint32_t)ahead) / 3600 % 24);
+        n.h[i].temp = rounded(item(lists[1], first + i)), n.h[i].code = rounded(item(lists[2], first + i)), n.h[i].day = rounded(item(lists[3], first + i));
+    }
+    for (int k = 0; k < 5; k++) if (!(lists[k] = json_member(d, day_names[k]))) return 0;
+    if (!item(lists[0], DAYS - 1)) return 0;
+    for (int i = 0; i < DAYS; i++) {
+        n.d[i].wday = (int)((((uint32_t)json_number(item(lists[0], i)) + (uint32_t)ahead) / 86400 + 4) % 7); // 1 Jan 1970 was a Thursday
+        n.d[i].hi = rounded(item(lists[1], i)), n.d[i].lo = rounded(item(lists[2], i)), n.d[i].code = rounded(item(lists[3], i)), n.d[i].rain = rounded(item(lists[4], i));
+    }
+    __builtin_memcpy(n.place, place.name, sizeof n.place);
+    take(&n);
+    plat_zone(ahead); // also when summer time starts or ends
+    return 1;
+}
+
+// calm: nothing is going on that a hiccup of 30 ms would spoil.
+void weather_poll(uint64_t now, int calm) {
+    enum { EVERY = 1800000000 };
+    int joined;
+    load();
+    if (request) {
+        int s = http_state(request);
+        if (s == HTTP_BUSY) return;
+        request = 0, dirty = 1;
+        if (s == HTTP_DONE && http_status == 200 && read_answer(http_body)) {
+            if (!came_at) plat_log("weather: here from the internet");
+            came_at = now, next_at = now + EVERY, failures = 0;
+        } else next_at = now + (++failures < 4 ? 20000000 : 300000000);
+        return;
+    }
+    if (!calm || !place.lat[0] || now < next_at || !http_idle()) return;
+    plat_network(&joined);
+    if (!joined || !plat_utc()) { // without the time no secure connection
+        next_at = now + 1000000;
+        return;
+    }
+    static char url[500];
+    static const char *const parts[] = {"https://api.open-meteo.com/v1/forecast?latitude=", place.lat, "&longitude=", place.lon,
+        "&timezone=auto&timeformat=unixtime&forecast_days=6&temperature_unit=fahrenheit&wind_speed_unit=mph"
+        "&current=temperature_2m,apparent_temperature,relative_humidity_2m,wind_speed_10m,weather_code,is_day"
+        "&hourly=temperature_2m,weather_code,is_day&daily=weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max"};
+    char *p = url;
+    for (int i = 0; i < 5; i++) for (const char *s = parts[i]; *s; s++) *p++ = *s;
+    *p = 0;
+    request = http_get(url);
+}
+
+static int hours_old(void) { // of the forecast, once that is known and worth telling
+    uint32_t t = plat_utc();
+    return place.lat[0] && w.valid && t > (uint32_t)w.when + 7200 ? (int)((t - (uint32_t)w.when) / 3600) : 0;
 }
 
 static void cloud(float x, float y, float s, uint32_t c) {
@@ -137,8 +260,8 @@ static int temp_text(int font, int x, int y, int align, int f) {
 }
 
 static void open(uint64_t now) {
-    (void)now;
     load();
+    if (now - came_at > 600000000 && !failures) next_at = now;
     dirty = 1;
 }
 
@@ -160,9 +283,10 @@ static void hour_text(char *s, int h) {
 
 static int draw(uint64_t now, int force) {
     (void)now;
-    int link = plat_link();
-    if (!force && !dirty && link == was_linked) return 0;
+    int link = plat_link(), old = hours_old(), own = place.lat[0] != 0;
+    if (!force && !dirty && link == was_linked && old == was_old) return 0;
     dirty = 0;
+    was_old = old;
     was_linked = link;
     int gray = w.code >= 3;
     if (!w.valid || w.day) gfx_gradient(gray ? 0x44586e : 0x2273b8, gray ? 0x77889a : 0x6fb0d8);
@@ -170,12 +294,19 @@ static int draw(uint64_t now, int force) {
     draw_home_button(255, 0);
     if (!w.valid) {
         gfx_text(F_DATE, W / 2, 400, CENTER, "No weather yet", 0xffffff, 255);
-        gfx_text(F_UI, W / 2, 460, CENTER, link ? "Waiting for the PC" : "Start the bridge on your PC", 0xffffff, 200);
+        gfx_text(F_UI, W / 2, 460, CENTER, own ? failures ? "The forecast did not come. Trying again" : "Fetching it. The frame has to be on Wi-Fi" : link ? "Waiting for the PC" : "Start the bridge on your PC", 0xffffff, 200);
         return 1;
     }
     gfx_text(F_DATE, 150, 88, LEFT, w.place, 0xffffff, 255);
-    char s[24];
-    if (!link) gfx_text(F_SMALL, W - 40, 80, RIGHT, "PC not connected, may be old", 0xffffff, 190);
+    char s[32];
+    if (old) {
+        const char *a = "Updated ", *b = old < 48 ? " hours ago" : " days ago";
+        char *p = s;
+        while (*a) *p++ = *a++;
+        for (p = put_num(p, (unsigned)(old < 48 ? old : old / 24 > 99 ? 99 : old / 24), 1); (*p++ = *b++);) {}
+        gfx_text(F_SMALL, W - 40, 80, RIGHT, s, 0xffffff, 190);
+    }
+    if (!link && !own) gfx_text(F_SMALL, W - 40, 80, RIGHT, "PC not connected, may be old", 0xffffff, 190);
 
     weather_icon(190, 270, 1.7f, w.code, w.day);
     temp_text(F_TEMP, 350, 335, LEFT, w.now);

@@ -165,6 +165,7 @@ int plat_read(int call, void *p, int n) { (void)call, (void)p, (void)n; return 0
 void plat_close(int call) { (void)call; }
 const char *plat_run(const void *system, int n) { (void)system, (void)n; return "Not on this system."; }
 uint32_t plat_utc(void) { return 0; }
+void plat_zone(int ahead) { (void)ahead; }
 void plat_random(void *out, int n) { while (n--) ((char *)out)[n] = 0; } // nothing here needs them: there are no connections
 int plat_link(void) { return linked; }
 

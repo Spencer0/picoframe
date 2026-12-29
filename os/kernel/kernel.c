@@ -230,6 +230,15 @@ void time_is(uint32_t utc) { // from the internet
 uint32_t plat_utc(void) { return utc_at_start ? utc_at_start + (uint32_t)(now_us() / 1000000) : 0; }
 void plat_random(void *out, int n) { random_bytes(out, (uint32_t)n); }
 
+void plat_zone(int ahead) {
+    if (!zone_known || ahead != zone) {
+        klog("clock: %d s from Greenwich", ahead);
+        zone = ahead, zone_known = 1;
+        if (time_kept) store_saving();
+    }
+    if (utc_at_start) set_clock(plat_utc() + (uint32_t)zone);
+}
+
 void link_line(char *s) {
     if (s[0] != 'T' || s[1] != 'M' || s[2] != ' ') return app_line(s);
     const char *p = s + 3;

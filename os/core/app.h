@@ -26,6 +26,8 @@ int app_current(void);
 void app_touch(int type, int x, int y, uint64_t now);
 void app_line(const char *line); // one line of text from the PC bridge
 void weather_line(const char *line);
+int weather_place(const char *text); // latitude, longitude and name: where the frame is. 0 if that is not a place
+void weather_poll(uint64_t now, int calm);
 void code_line(const char *line);
 void weather_icon(float cx, float cy, float s, int code, int day);
 int app_turned(void); // 1 if it was upside down last time, for the first picture

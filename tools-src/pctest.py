@@ -16,9 +16,9 @@ exe = os.path.join(ROOT, "build", "hosttest" + (".exe" if os.name == "nt" else "
 cc = shutil.which("clang") or r"S:\LLVM\bin\clang.exe"
 os.makedirs(out, exist_ok=True)
 os.chdir(ROOT)
-# web_test.c, hub_test.c and hue_test.c each include the app they look into.
-src = [p for p in glob.glob("os/core/*.c") if os.path.basename(p) not in ("web.c", "hub.c", "hue.c")]
-src += ["os/core/font.S", "os/plat/host.c", "os/plat/web_test.c", "os/plat/hub_test.c", "os/plat/hue_test.c"]
+# web_test.c, hub_test.c, hue_test.c and weather_test.c each include the app they look into.
+src = [p for p in glob.glob("os/core/*.c") if os.path.basename(p) not in ("web.c", "hub.c", "hue.c", "weather.c")]
+src += ["os/core/font.S", "os/plat/host.c", "os/plat/web_test.c", "os/plat/hub_test.c", "os/plat/hue_test.c", "os/plat/weather_test.c"]
 subprocess.run([cc, "-O1", "-Wall", "-Wextra", "-D_CRT_SECURE_NO_WARNINGS", "-Ios/core", "-fsanitize=undefined",
                 "-fsanitize-trap=undefined", *src, "-o", exe] + ([] if os.name == "nt" else ["-lm"]), check=True)
 failed = subprocess.run([exe, "."], cwd=out).returncode

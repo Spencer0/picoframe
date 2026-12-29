@@ -181,12 +181,13 @@ static void command(Stream *s, const char *c) {
     else if (after(c, "again")) say_text(s, "starting our kernel again\n"), leave_soon(TO_OURS);
     else if ((t = after(c, "github "))) hub_key(t), say_text(s, "kept\n");
     else if ((t = after(c, "repo "))) hub_repo(t), say_text(s, "kept\n");
+    else if ((t = after(c, "place"))) say_text(s, weather_place(t) ? "kept\n" : "no place of its own now. Say: place 47.6 -122.3 Name\n");
     else if ((t = after(c, "get "))) fetch(t), say_text(s, "see the log\n");
     else if (after(c, "wifi")) {
         const char *text = wifi_report(!!after(c, "wifi scan"));
         s->from = (const uint8_t *)text, s->left = strlen(text);
     }
-    else if (!after(c, "chmod")) say_text(s, "This is picoframe. It knows: log, shot, touch X Y, linux, again, wifi, wifi scan, get URL, github KEY, repo OWNER/NAME\n");
+    else if (!after(c, "chmod")) say_text(s, "This is picoframe. It knows: log, shot, touch X Y, linux, again, wifi, wifi scan, get URL, github KEY, repo OWNER/NAME, place LAT LON NAME\n");
 }
 
 static void opened(const char *what, uint32_t remote) {

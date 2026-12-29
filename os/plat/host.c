@@ -18,6 +18,7 @@ void check(int ok, int line, const char *what) {
 void test_web(const char *dir, uint64_t now);
 void test_hub(const char *dir, uint64_t now);
 void test_hue(const char *dir, uint64_t now);
+void test_weather(const char *dir, uint64_t now);
 
 void plat_clock(Clock *c) { *c = fake; }
 void plat_log(const char *s) { puts(s); }
@@ -35,7 +36,10 @@ void plat_save(const char *name, const void *buf, int len) {
 
 int ran;
 const char *plat_run(const void *system, int n) { return ran = n, *(const char *)system == 'K' ? 0 : "It is damaged."; }
-uint32_t plat_utc(void) { return 1798000000; }
+uint32_t host_utc = 1798000000;
+uint32_t plat_utc(void) { return host_utc; }
+int host_zone;
+void plat_zone(int ahead) { host_zone = ahead; }
 void plat_random(void *out, int n) { while (n--) ((char *)out)[n] = (char)rand(); }
 
 static int link_up;
@@ -270,6 +274,7 @@ int main(int argc, char **argv) {
     app_draw(now);
     CHECK(memcmp(pic[0], gfx_px, W * H * 4));
 
+    net_on = 1, test_weather(dir, now), net_on = 0;
     app_start(MONITOR, now);
     for (int i = 0; i < 90; i++) app_draw(now += 500000);
     CHECK(app_draw(now + 1000) == 0);

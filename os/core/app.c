@@ -151,6 +151,7 @@ void app_touch(int type, int x, int y, uint64_t now) {
 int app_draw(uint64_t now) {
     hub_poll(now, cur == CODE);
     hue_poll(now, cur == HUE);
+    weather_poll(now, cur == WEATHER || cur == HOME || cur == CLOCK);
     if (next >= 0) app_start(next, now);
     int f = force;
     gfx_clip(0, 0, W, H);

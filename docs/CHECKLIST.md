@@ -1,39 +1,65 @@
-# picoframe checklist
+# picoframe roadmap
 
-In order. Each step is tried from the spare slot before it counts as done.
+**Goal:** a frame that needs no PC. You ask it for an app, and it writes, compiles and runs it.
+Claude itself stays online; everything else happens on the frame.
 
-## Our kernel can replace Linux when these are done
+Each step is tried from the spare slot before it counts as done.
 
-- [x] Starts without Linux: screen, touch, all five apps
-- [x] Touch answered in 3 to 6 ms for presses
-- [x] Our own power-on picture
-- [ ] **Storage**: scores and settings survive power-off *(saving and loading work on the frame; next: pull the plug)*
-- [x] **USB link**: Weather and the right time from the PC, with adb and nothing to install
-- [x] New versions started over USB in 2 seconds, without Linux and without writing to the chip
-- [x] Code over the USB link, able to change picoframe itself while you talk to it
-- [x] A Linux card on the home screen: two taps restart into it
-- [ ] The same card, once ours is in the main slot: start Linux from the spare
-- [ ] **Try it for a few days** from the spare slot; check the power button and pulling the plug
-- [ ] **Ours starts first**: our kernel in the main slot, Linux in the spare
+## What we have
 
-## Faster and nicer
+- [x] Our own kernel, without Linux: screen, touch in 3 to 6 ms, motion sensor, 1008 MHz
+- [x] Home screen, Clock, 2048, Weather, Monitor, Code, and an on-screen keyboard
+- [x] USB link to the PC: weather, time, Code, screenshots, log
+- [x] New kernels started over USB in 2 seconds, without writing to the chip
+- [x] Claude on the PC can change picoframe itself, asked from the frame
+- [x] Scores and settings saved *(works across restarts; pulling the plug not tried yet)*
+- [x] A Linux card on the home screen, our own power-on picture, test runs on the PC
 
-- [ ] 2048: get full-screen redraws under the 28 ms measured
+## What is missing, in order
+
+### 1. Internet
+
+The largest gap. The compiler does not need it, but everything that drops the PC does.
+
+- [ ] **Wake the Wi-Fi chip**: power it, talk to it (SDIO), load its firmware
+- [ ] **List the networks nearby.** The step that tells us whether the rest will work
+- [ ] **Join one**: pick it and type the password on the frame, WPA2, stay connected
+- [ ] **Network basics**: get an address, look up names, TCP (lwIP is a candidate)
+- [ ] **Secure connections** (HTTPS): a small TLS library, good random numbers, the right time
+- [ ] **Time and weather with the cable to the PC out.** Internet counts as done here
+
+### 2. Apps added while it runs
+
+- [ ] **Load an app without restarting**, first one compiled on the PC and sent over USB
+- [ ] **Survive a broken app**: a crash or endless loop closes the app, not the frame
+- [ ] **Files**: somewhere to keep apps and their source. Today there is only room for scores and settings
+
+### 3. A compiler on the frame
+
+- [ ] **TinyCC on our kernel**: compile a small app from memory and run it
+- [ ] Errors good enough for Claude to fix its own mistakes
+
+### 4. Claude on the frame, without a PC
+
+Needs 1, 2 and 3.
+
+- [ ] **Our own small agent**: talk to the Claude API, edit files, compile, run, look at the screen
+- [ ] An API key kept on the frame. It is billed by use, apart from a Claude subscription, so set a spending limit
+- [ ] "Make me a snake game", start to finish, with the cable to the PC out
+
+### 5. Ours starts first
+
+Can happen any time after a few days of normal use; nothing above waits for it.
+
+- [ ] Pull the plug during use: scores still there
+- [ ] Power button works
+- [ ] The Linux card can start Linux from the spare slot
+- [ ] Our kernel in the main slot, Linux in the spare
+
+## Whenever we feel like it
+
+- [ ] More games, photo slideshow, night mode
+- [ ] Settings screen: brightness, 12/24 hour
+- [ ] Faster 2048 (28 ms a full redraw), drawing on all four cores
 - [ ] Start the right way up at once, not turned a second later
-- [ ] Use the other three processor cores for drawing
-- [x] Processor at 1008 MHz, up from 600
-- [x] Test runs that come back to Linux by themselves
-
-## Without a PC
-
-- [ ] **Wi-Fi**: take the firmware out of the backup, start the chip, find networks, join one (WPA2), then internet.
-      The biggest and least certain job
-- [ ] Time and weather straight from the internet
-- [ ] Settings screen: Wi-Fi, brightness, 12/24 hour
-
-## Fun
-
-- [ ] More games
-- [ ] Photo slideshow
-- [ ] Night mode that dims by the clock
 - [ ] Clear out Frameo's leftover files

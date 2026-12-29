@@ -37,9 +37,17 @@ The emulator proves our logic, not the maker's hardware. `os/kernel/model.c` is 
 the same reading of the maker's code as the drivers, so a misreading would pass in both.
 Its speeds mean nothing for the frame.
 
-For Wi-Fi, the `system` backup names everything the chip is loaded with (`rk915_fw.bin`, `rk915_patch.bin`,
-`rk915_cal.bin`) and holds the maker's driver, `rk915.ko`, with its function names. Not
-taken out yet. The driver is the only description of the chip we have.
+## Wi-Fi: what we know
+
+- The chip is a Rockchip RK915 on SDIO. The backup's `/etc/firmware` has the maker's driver
+  (`rk915.ko`, GPL, 108 KB of code, debug info left in) and its firmware (`rk915_fw.bin`, `rk915_patch.bin`).
+- The driver's source is public: [stolen/rk915](https://github.com/stolen/rk915), GPL-2.0, with the maker's
+  original patch and the chip's datasheet in `docs/`. That port to newer Linux says it
+  loses its connection soon after joining, so check it against the maker's original.
+- The driver leans on Linux's mac80211. So the chip does the radio work, and scanning, joining, WPA2 and
+  everything above are ours to write.
+- Code taken from that driver is GPL-2.0, and would make the kernel it is linked into GPL-2.0 too.
+- The firmware is the maker's: take it from the frame's backup at build time, keep it out of git.
 
 ## USB
 

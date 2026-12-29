@@ -66,6 +66,15 @@ void test_news(const char *dir, uint64_t now) {
     CHECK(strlen(list[4].text) < TEXT && strstr(list[4].text, "..."));
     CHECK(story == -1 && strstr(now_on.text, "Here are today's headlines."));
 
+    // A feed that does not answer: the others do not wait for it.
+    stories = 0, next_at = 0, STEP(.02), REPLY(200, "<rss>" ITEM("First - Paper") "</rss>");
+    STEP(.02), STEP(3), CHECK(!stories);
+    STEP(2), CHECK(stories == 4 && !strcmp(list[0].text, "First"));
+    REPLY(500, ""), STEP(.02), REPLY(500, ""), STEP(.02), REPLY(500, "");
+    CHECK(stories == 4 && next_at > now + 1000000000);
+    got[0] = read_feed("<item><title>A - B</title></item><item><title>C - D</title></item>", 68, 0), mix();
+    CHECK(stories == 5);
+
     // The show: every story gets its turn, and drawing only what changed gives the whole picture.
     int told = 0, moves = 0, n = asked.n;
     for (int i = 0; i < 60 * 60; i++) {

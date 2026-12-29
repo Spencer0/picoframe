@@ -13,9 +13,20 @@ typedef struct { char text[TEXT], from[FROM]; } Story;
 static Story list[FEEDS * EACH], fresh[FEEDS][EACH];
 static int stories, got[FEEDS];
 static int request, feed, news_come; // feed: the one being fetched
-static uint64_t next_at;
+static uint64_t next_at, asked_at;
 
 // ---- fetching ------------------------------------------------------------
+
+static int slen(const char *s) {
+    int n = 0;
+    while (s[n]) n++;
+    return n;
+}
+static void copy(char *to, const char *s, int size) {
+    int n = 0;
+    for (; s[n] && n < size - 1; n++) to[n] = s[n];
+    to[n] = 0;
+}
 
 static int begins(const char *s, const char *with) {
     while (*with) if (*s++ != *with++) return 0;
@@ -127,10 +138,22 @@ static void poll(uint64_t now) {
     int joined;
     if (request) {
         int s = http_state(request);
+        // One that does not answer takes 20 s to give up. Until then, what there is.
+        if (!stories && feed && now > asked_at + 4000000) {
+            for (int f = 0; f < feed; f++) if (got[f]) { mix(); break; }
+        }
         if (s == HTTP_BUSY) return;
         request = 0;
         int n = s == HTTP_DONE && http_status == 200 ? read_feed(http_body, http_size, feed) : 0;
         if (n) got[feed] = n; // otherwise the old ones stay
+        else {
+            static char b[160];
+            copy(b, "news: nothing from ", sizeof b), copy(b + slen(b), feeds[feed].name, 40);
+            copy(b + slen(b), s == HTTP_FAILED ? ": " : ": status ", 20);
+            if (s == HTTP_FAILED) copy(b + slen(b), http_why, 60);
+            else put_num(b + slen(b), (unsigned)http_status, 1);
+            plat_log(b);
+        }
         if (++feed < FEEDS) return;
         feed = 0;
         int all = 0;
@@ -146,6 +169,7 @@ static void poll(uint64_t now) {
         return;
     }
     web_lost();
+    if (!feed) asked_at = now;
     request = http_get(feeds[feed].url);
 }
 
@@ -210,16 +234,6 @@ static int story, said, words_font, line_h, mouth_was, blink_was, hy_was, minute
 static int item;
 static uint64_t began, ends, head_at, rolling, blink_at;
 
-static int slen(const char *s) {
-    int n = 0;
-    while (s[n]) n++;
-    return n;
-}
-static void copy(char *to, const char *s, int size) {
-    int n = 0;
-    for (; s[n] && n < size - 1; n++) to[n] = s[n];
-    to[n] = 0;
-}
 
 // Draws the words that have begun. Returns how many lines the whole of it takes.
 static int lines(int font, int draw_to, int *line_of) {

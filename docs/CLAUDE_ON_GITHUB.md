@@ -35,7 +35,10 @@ it. It only opens this one repository. Take it back on GitHub at any time.
   off and on. After that: switch it off within a minute of starting, three times, and it is left alone.
 - While Claude works, the Code app shows each step: the files it reads and changes, the tests, the build.
   tools-src/progress.py keeps one comment, that begins with NOW, up to date for that.
-- It restarts into a new system only while the Code app is open.
+- It restarts into a new system only while the Code app is open, or Settings after a tap on Update.
+- Every push to main that changes os/ or tools-src/ is tested and built too (.github/workflows/build.yml).
+  tools-src/handover.sh puts kernel.bin and version.txt on frame-build. The version is the number of commits.
+  Settings looks there when it opens and offers a higher one than its own. This needs no key.
 - Only the owner's requests count, both in the workflow and on the frame. Requests and answers in a
   public repository can be read by everyone.
 - The makers' programs for the touch and Wi-Fi chips are not ours to publish. A system built on GitHub

@@ -405,7 +405,7 @@ static void empty_chair(float cx, float cy) {
 
 // ---- the show ------------------------------------------------------------
 
-enum { FACE_X = 310, FACE_Y = 300, PANEL_X = 590, PANEL_Y = 130, PANEL_W = 650, PANEL_H = 480, TEXT_X = PANEL_X + 36, TICK_Y = 716, TICK_X = 236 };
+enum { FACE_X = 310, FACE_Y = 300, PANEL_X = 590, PANEL_Y = 130, PANEL_W = 650, PANEL_H = 480, TEXT_X = PANEL_X + 36, TICK_Y = 716, LOGO_X = 1000, LOGO_Y = 652 };
 enum { LETTERS = 15, ROLL = 110 }; // a second, and pixels a second
 static struct { char text[SAY], from[FROM]; } now_on;
 enum { HELLO, STORY, FORECAST, TRAFFIC };
@@ -510,16 +510,28 @@ static void ticker(uint64_t now) {
     gfx_fill(0, TICK_Y, W, H - TICK_Y, 0x0a1330, 255);
     gfx_fill(0, TICK_Y, W, 4, 0xd23b46, 255);
     if (stories) {
-        int x = TICK_X + 20 - (int)((now - rolling) * ROLL / 1000000);
-        for (int i = item, k = 0; x < W && k < stories; k++, i = (i + 1) % stories) {
+        int x = 40 - (int)((now - rolling) * ROLL / 1000000);
+        for (int i = item, k = 0; x < LOGO_X && k < stories; k++, i = (i + 1) % stories) {
             int at = x;
             x += item_w(i);
             at = gfx_text(F_UI, at, TICK_Y + 56, LEFT, list[i].from, 0xffc857, 255) + 16;
             gfx_text(F_UI, at, TICK_Y + 56, LEFT, list[i].text, 0xffffff, 255);
         }
     }
-    gfx_fill(0, TICK_Y, TICK_X, H - TICK_Y, 0xd23b46, 255);
-    gfx_text(F_UI, TICK_X / 2, TICK_Y + 54, CENTER, "HEADLINES", 0xffffff, 255);
+}
+
+static void logo(void) { // a white band with the name, a red one below
+    enum { RED = 0xd23b46, WIDE_ = W - LOGO_X };
+    gfx_fill(LOGO_X, LOGO_Y, WIDE_, 74, 0xffffff, 255);
+    gfx_fill(LOGO_X, LOGO_Y + 74, WIDE_, H - LOGO_Y - 74, RED, 255);
+    gfx_text(F_BOLD, LOGO_X + WIDE_ / 2, LOGO_Y + 51, CENTER, "picoframe", RED, 255);
+    gfx_round(LOGO_X + 26, LOGO_Y + 88, 58, 46, 11, 0xffffff, 255); // a frame, with a picture in it
+    gfx_round(LOGO_X + 32, LOGO_Y + 94, 46, 34, 6, RED, 255);
+    gfx_round(LOGO_X + 60, LOGO_Y + 99, 10, 10, 5, 0xffffff, 255);
+    gfx_line(LOGO_X + 39, LOGO_Y + 122, LOGO_X + 50, LOGO_Y + 109, 5, 0xffffff, 255);
+    gfx_line(LOGO_X + 50, LOGO_Y + 109, LOGO_X + 62, LOGO_Y + 122, 5, 0xffffff, 255);
+    static const char *const news[4] = {"N", "E", "W", "S"};
+    for (int i = 0; i < 4; i++) gfx_text(F_BOLD, LOGO_X + 122 + i * 40, LOGO_Y + 127, CENTER, news[i], 0xffffff, 255);
 }
 
 static int seen(int x, int y, int w, int h) { return x < gfx_right && x + w > gfx_left && y < gfx_bottom && y + h > gfx_top; }
@@ -536,12 +548,8 @@ static void scene(uint64_t now) {
         else gfx_crescent(130, 130, 54, 0xf4ecc8, 255), empty_chair(FACE_X, FACE_Y);
         gfx_round(24, 590, 550, 150, 26, 0x0d2150, 255); // the desk
         gfx_round(24, 590, 550, 14, 7, 0x5fa8ff, 255);
-        gfx_text(F_DATE, 299, 658, CENTER, "picoframe news", 0xffffff, 255);
-        if (who >= 0) {
-            int w = gfx_text_w(F_SMALL, cast[who].name) + 40;
-            gfx_round(299 - w / 2, 680, w, 32, 10, 0xffc857, 255);
-            gfx_text(F_SMALL, 299, 704, CENTER, cast[who].name, 0x2a1c06, 255);
-        }
+        gfx_fill(64, 640, 470, 4, 0x5fa8ff, 90);
+        gfx_fill(64, 672, 470, 4, 0x5fa8ff, 45);
     }
     if (seen(PANEL_X, 0, W - PANEL_X, PANEL_Y)) {
         Clock c;
@@ -554,8 +562,8 @@ static void scene(uint64_t now) {
     }
     if (seen(PANEL_X, PANEL_Y, PANEL_W, PANEL_H)) {
         gfx_round(PANEL_X, PANEL_Y, PANEL_W, PANEL_H, 32, 0x0a1330, 200);
-        gfx_round(TEXT_X, PANEL_Y + 34, gfx_text_w(F_UI, now_on.from) + 44, 50, 25, 0xd23b46, 255);
-        gfx_text(F_UI, TEXT_X + 22, PANEL_Y + 70, LEFT, now_on.from, 0xffffff, 255);
+        gfx_fill(TEXT_X, PANEL_Y + 40, 7, 38, 0xd23b46, 255);
+        gfx_text(F_UI, TEXT_X + 24, PANEL_Y + 71, LEFT, now_on.from, 0xffc857, 255);
         lines(words_font, said, 0);
         if (kind == FORECAST) weather_days(PANEL_X + 20, PANEL_Y + 320, PANEL_W - 40);
         if (kind == TRAFFIC) {
@@ -567,6 +575,7 @@ static void scene(uint64_t now) {
         }
     }
     if (gfx_bottom > TICK_Y) ticker(now);
+    if (seen(LOGO_X, LOGO_Y, W - LOGO_X, H - LOGO_Y)) logo();
 }
 
 int news_draw(uint64_t now, int force) {
@@ -610,7 +619,7 @@ int news_draw(uint64_t now, int force) {
     int moved = (int)((now - rolling) * ROLL / 1000000) + item * 100000;
     if (!redraw_next(force)) {
         if (!stories || moved == px) return 0;
-        gfx_clip(TICK_X, TICK_Y + 4, W, H);
+        gfx_clip(0, TICK_Y + 4, LOGO_X, H);
     }
     if (gfx_bottom > TICK_Y) px = moved;
     scene(now);

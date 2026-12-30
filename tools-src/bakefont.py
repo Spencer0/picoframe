@@ -15,6 +15,7 @@ FONTS = [  # name, file, pixel size, characters
     ("F_SMALL", "Roboto-Medium", 26, ASCII),
     ("F_TEMP", "Roboto-Light", 200, "-0123456789"),
     ("F_MONO", "DroidSansMono", 24, ASCII),
+    ("F_BOLD", "Roboto-Bold", 46, ASCII),
 ]
 blob, glyphs, fonts = bytearray(), [], []
 for name, file, size, chars in FONTS:

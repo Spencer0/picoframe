@@ -63,7 +63,7 @@ char *put_num(char *s, unsigned v, int min_digits); // returns the end
 void sky(int minute_of_day, uint32_t *top, uint32_t *bottom);
 
 // The screensaver. It lies over the app that is open.
-enum { SAVER_OFF, SAVER_WEATHER, SAVER_NEWS, SAVERS };
+enum { SAVER_OFF, SAVER_WEATHER, SAVER_NEWS, SAVER_SHOW, SAVERS };
 int saver_which(int to);   // -1 only asks
 int saver_minutes(int to); // without a touch, until it starts. 0 only asks
 int saver_on(void);
@@ -72,6 +72,10 @@ void saver_awake(uint64_t now); // as if touched
 void saver_poll(uint64_t now, int allowed);
 int saver_touch(int type, uint64_t now); // 1 if the touch was for the saver
 int saver_draw(uint64_t now, int force);
+void show_open(uint64_t now); // the full program, still being tried out
+int show_draw(uint64_t now, int force);
+int weather_code(void);
+void weather_hours(int x, int y, int w); // the next twelve, 145 high
 void news_open(uint64_t now);
 int news_draw(uint64_t now, int force);
 enum { ANCHORS = 8 };

@@ -7,7 +7,7 @@ enum { MAX = 32, ROW_H = 68, LIST_Y = 376, LIST_H = H - LIST_Y - 28, SW_X = 1090
 enum { NOTHING = -1, SWITCH = -2, LOOK = -3, TAB_WIFI = -4, TAB_APPS = -5, TAB_SAVER = -6, SHOW = -7, CARD = 1000, SAVER = 2000, WAIT = 3000 }; // CARD + i: the switch of an app
 enum { TAB_X = 740, TAB_Y = 28, TAB_W = 250, TAB_H = 76, APP_Y = 140, APP_W = 590, APP_H = 84, APP_STEP = 96 };
 enum { WIFI, APP_LIST, SAVER_PAGE };
-enum { SV_Y = 146, SV_W = 386, SV_H = 330, SV_STEP = 407, WAIT_Y = 584, WAIT_W = 190, WAIT_STEP = 206 };
+enum { SV_Y = 146, SV_W = 288, SV_H = 330, SV_STEP = 304, WAIT_Y = 584, WAIT_W = 190, WAIT_STEP = 206 };
 static const int waits[4] = {1, 5, 15, 30}; // minutes
 static int page;
 static Net nets[MAX];
@@ -209,12 +209,12 @@ static void draw_apps(void) {
 }
 
 static void draw_saver(void) {
-    static const char *const names[SAVERS] = {"Off", "Weather and time", "Today's headlines"};
+    static const char *const names[SAVERS] = {"Off", "Weather and time", "Today's headlines", "The show (test)"};
     int which = saver_which(-1);
     for (int i = 0; i < SAVERS; i++) {
         int x = 40 + i * SV_STEP, cx = x + SV_W / 2, l = gfx_left, t = gfx_top, r = gfx_right, b = gfx_bottom;
         gfx_round(x, SV_Y, SV_W, SV_H, 32, i == which ? 0x3d5afe : 0xffffff, i == which ? 255 : held == SAVER + i ? 60 : 24);
-        gfx_round(x + 14, SV_Y + 14, SV_W - 28, 230, 22, i == 0 ? 0x05070d : i == 1 ? 0x235c93 : 0x1b57a0, 255);
+        gfx_round(x + 14, SV_Y + 14, SV_W - 28, 230, 22, i == 0 ? 0x05070d : i == 1 ? 0x235c93 : i == 2 ? 0x1b57a0 : 0x4a2a5e, 255);
         gfx_text(F_UI, cx, SV_Y + 298, CENTER, names[i], 0xffffff, 255);
         if (i == 0) gfx_text(F_UI, cx, SV_Y + 138, CENTER, "Stays as it is", 0xb9bfe0, 160);
         if (i == 1) {
@@ -224,6 +224,12 @@ static void draw_saver(void) {
             *p++ = ':', put_num(p, c.min, 2);
             gfx_text(F_TITLE, cx, SV_Y + 126, CENTER, s, 0xffffff, 255);
             weather_icon(cx, SV_Y + 188, 0.55f, 2, 1);
+        }
+        if (i == 3) {
+            gfx_clip(l, t, r, b < SV_Y + 206 ? b : SV_Y + 206);
+            news_anchor(4, cx - 55, SV_Y + 116, 0.45f, 4, 0, 0, 0), news_anchor(5, cx + 60, SV_Y + 116, 0.45f, 0, 0, 0, 0);
+            gfx_clip(l, t, r, b);
+            gfx_fill(x + 14, SV_Y + 198, SV_W - 28, 24, 0xd23b46, 255);
         }
         if (i == 2) { // the anchor behind the desk
             gfx_clip(l, t, r, b < SV_Y + 206 ? b : SV_Y + 206);

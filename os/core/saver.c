@@ -18,7 +18,10 @@ static void load(void) {
 
 int saver_which(int to) {
     load();
-    if (to >= 0 && to < SAVERS && to != set.which) set.which = to, plat_save("saver", &set, sizeof set);
+    if (to >= 0 && to < SAVERS && to != set.which) {
+        set.which = to;
+        if (to != SAVER_SHOW) plat_save("saver", &set, sizeof set); // a trial: after a restart it is as it was
+    }
     return set.which;
 }
 
@@ -36,6 +39,7 @@ void saver_show(uint64_t now) {
     if (set.which == SAVER_OFF) return;
     on = 1, shown_minute = -1;
     if (set.which == SAVER_NEWS) news_open(now);
+    if (set.which == SAVER_SHOW) show_open(now);
     app_redraw();
 }
 
@@ -55,6 +59,7 @@ int saver_touch(int type, uint64_t now) { // 1 if this touch only woke the frame
 
 int saver_draw(uint64_t now, int force) {
     if (set.which == SAVER_NEWS) return news_draw(now, force);
+    if (set.which == SAVER_SHOW) return show_draw(now, force);
     Clock c;
     plat_clock(&c);
     int minute = c.hour * 60 + c.min;

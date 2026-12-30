@@ -20,6 +20,7 @@ void test_hub(const char *dir, uint64_t now);
 void test_hue(const char *dir, uint64_t now);
 void test_weather(const char *dir, uint64_t now);
 void test_news(const char *dir, uint64_t now);
+void test_show(const char *dir, uint64_t now);
 
 void plat_clock(Clock *c) { *c = fake; }
 Clock *host_clock(void) { return &fake; }
@@ -73,6 +74,8 @@ void plat_stats(Stats *s) {
 
 #define TAP(x, y) (app_touch(DOWN, x, y, now), app_touch(UP, x, y, now))
 
+void shot(const char *dir, const char *name);
+void shot_of(const char *dir, const char *name) { shot(dir, name); }
 void shot(const char *dir, const char *name) {
     char path[300];
     snprintf(path, sizeof path, "%s/%s.ppm", dir, name);
@@ -348,7 +351,7 @@ int main(int argc, char **argv) {
     app_draw(now);
     CHECK(memcmp(pic[0], gfx_px, W * H * 4));
 
-    net_on = 1, test_weather(dir, now), test_news(dir, now), net_on = looks = 0;
+    net_on = 1, test_weather(dir, now), test_news(dir, now), net_on = looks = 0; test_show(dir, now);
     app_start(MONITOR, now);
     for (int i = 0; i < 90; i++) app_draw(now += 500000);
     CHECK(app_draw(now + 1000) == 0);

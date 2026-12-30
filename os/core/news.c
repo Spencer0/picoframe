@@ -4,13 +4,13 @@
 #include "gfx.h"
 #include "http.h"
 #include "json.h"
+#include "news.h"
 #include "plat.h"
 
-enum { FEEDS = 4, EACH = 10, TEXT = 150, FROM = 30, SAY = 260 };
+enum { FEEDS = 4, EACH = 10 };
 static const struct { const char *name, *url; } feeds[FEEDS] = {
     {"Google News", "https://news.google.com/rss?hl=en-US&gl=US&ceid=US:en"}, {"BBC News", "https://feeds.bbci.co.uk/news/rss.xml"},
     {"NPR", "https://feeds.npr.org/1001/rss.xml"}, {"Hacker News", "https://news.ycombinator.com/rss"}};
-typedef struct { char text[TEXT], from[FROM]; } Story;
 static Story list[FEEDS * EACH], fresh[FEEDS][EACH];
 static int stories, got[FEEDS];
 static int request, feed, news_come; // feed: the one being fetched
@@ -21,7 +21,7 @@ static uint64_t next_at, asked_at;
 #define ROADS "https://data.wsdot.wa.gov/arcgis/rest/services/TravelInformation/TravelInfoRoadAlerts/FeatureServer/0/query?where=1%3D1&outSR=4326&f=json" \
     "&outFields=EventCategoryDescription,EventCategoryTypeDescription,EventPriorityID,Road,RoadDirection,HeadlineMessage,LastModifiedDate"
 enum { JAMS = 3, NEAR = 25, ROADS_EVERY = 600000000 }; // NEAR in km
-static struct { char text[SAY], from[FROM]; int rank; } jams[JAMS];
+static Jam jams[JAMS];
 static int jam_count, roads_asked; // roads_asked: the request is for these
 static uint64_t roads_at, roads_came; // when to ask again, and when they came; 0: not yet
 
@@ -116,6 +116,9 @@ static void clean(const char *s, const char *end, char *out, int size) { // cut 
     out[n] = 0;
 }
 
+static void plainer(char *s);
+static void shorter(char *s, int most);
+
 static int read_feed(const char *s, int size, int f) { // how many stories
     const char *end = s + size;
     int n = 0;
@@ -132,6 +135,13 @@ static int read_feed(const char *s, int size, int f) { // how many stories
         t->from[k] = 0;
         if (cut > 0 && from != feeds[f].name) whole[cut] = 0;
         clean(whole, whole + sizeof whole, t->text, TEXT); // again: some feeds write &amp;#39;
+        t->more[0] = 0;
+        a = f == 1 || f == 2 ? find(s, stop, "<description>") : 0, b = a ? find(a, stop, "</description>") : 0; // the others have none
+        if (b) {
+            static char tidy[600];
+            clean(a + 13, b, tidy, sizeof tidy), plainer(tidy), clean(tidy, tidy + sizeof tidy, tidy, sizeof tidy), shorter(tidy, 215);
+            copy(t->more, tidy, SAY);
+        }
         n += t->text[0] != 0;
         s = stop;
     }
@@ -218,7 +228,7 @@ static int read_roads(const char *s) { // 0 if this is not a list of alerts
                         at--;
                     }
                     if (at < JAMS) {
-                        copy(jams[at].text, tidy, SAY), copy(jams[at].from, road, FROM), jams[at].rank = rank;
+                        copy(jams[at].text, tidy, SAY), copy(jams[at].from, road, FROM), jams[at].rank = rank, jams[at].lat = thousandths(y), jams[at].lon = thousandths(x);
                         if (way[0] && way[0] != 'B') copy(jams[at].from + slen(jams[at].from), " ", 2), copy(jams[at].from + slen(jams[at].from), way, FROM - slen(jams[at].from));
                         if (jam_count < JAMS) jam_count++;
                     }
@@ -282,8 +292,6 @@ static void poll(uint64_t now) {
 }
 
 // ---- the anchor ----------------------------------------------------------
-
-enum { SHUT, SMALL, WIDE, ROUND, OPEN };
 
 static int shape(char c) { // of the mouth
     c |= 32;
@@ -625,3 +633,21 @@ int news_draw(uint64_t now, int force) {
     scene(now);
     return 1;
 }
+
+// ---- for the show --------------------------------------------------------
+
+void news_fetch(uint64_t now) { poll(now); }
+int news_quiet(void) { return !request; }
+const Story *news_stories(int *count) { return *count = stories, list; }
+const Jam *news_jams(int *count) { return *count = roads_came && in_washington() ? jam_count : -1, jams; }
+const char *news_name(int who) { return cast[who].name; }
+int news_shape(char c) { return shape(c); }
+int news_thousandths(const char *v) { return thousandths(v); }
+int news_roll(uint64_t now) {
+    if (news_come || !rolling) news_come = item = 0, rolling = now;
+    if (stories) while ((int)((now - rolling) * ROLL / 1000000) > item_w(item)) rolling += (uint64_t)item_w(item) * 1000000 / ROLL, item = (item + 1) % stories;
+    return stories ? (int)((now - rolling) * ROLL / 1000000) + item * 100000 : 0;
+}
+void news_ticker(uint64_t now) { ticker(now); }
+void news_logo(void) { logo(); }
+void news_chair(float cx, float cy) { empty_chair(cx, cy); }

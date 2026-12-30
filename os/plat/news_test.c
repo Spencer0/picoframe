@@ -112,15 +112,22 @@ static uint64_t segments(const char *dir, uint64_t now) {
     return now;
 }
 
+void news_give(int f, const char *text, uint64_t now) { // for show_test.c. Below 0: takes it all away
+    request = feed = 0, next_at = roads_at = now + 4000000000;
+    if (f < 0) return stories = jam_count = 0, got[0] = got[1] = got[2] = got[3] = 0, roads_came = roads_at = next_at = 0, (void)0;
+    if (f == FEEDS) read_roads(text), roads_came = now;
+    else got[f] = read_feed(text, (int)strlen(text), f), mix();
+}
+
 void test_news(const char *dir, uint64_t now) {
     // Settings: pick one, and how long to wait.
     app_start(SETTINGS, now), app_draw(now);
     TAP(600, 66), app_draw(now), shot(dir, "settings_saver_off");
     TAP(1110, 620), CHECK(!saver_on()); // there is nothing to show
-    TAP(1050, 300), CHECK(saver_which(-1) == SAVER_NEWS);
+    TAP(790, 300), CHECK(saver_which(-1) == SAVER_NEWS);
     TAP(140, 620), CHECK(saver_minutes(0) == 1);
     app_draw(now), shot(dir, "settings_saver");
-    TAP(640, 300), CHECK(saver_which(-1) == SAVER_WEATHER);
+    TAP(480, 300), CHECK(saver_which(-1) == SAVER_WEATHER);
 
     // It starts after a minute, and the touch that ends it does nothing else.
     app_start(HOME, now), STEP(59), CHECK(!saver_on());

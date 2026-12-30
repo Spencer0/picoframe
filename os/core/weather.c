@@ -415,6 +415,19 @@ int weather_say(char *out, int size) {
     return 1;
 }
 
+int weather_code(void) { return current() ? w.code : 0; }
+
+void weather_hours(int x, int y, int wide) {
+    for (int i = 0, step = wide / HOURS; i < HOURS; i++) {
+        int cx = x + i * step + step / 2;
+        char s[12];
+        hour_text(s, w.h[i].hour);
+        gfx_text(F_SMALL, cx, y + 30, CENTER, i ? s : "Now", 0xffffff, 210);
+        weather_icon((float)cx, (float)y + 76, .42f, w.h[i].code, w.h[i].day);
+        temp_text(F_UI, cx - 4, y + 143, CENTER, w.h[i].temp);
+    }
+}
+
 void weather_days(int x, int y, int wide) {
     static const char *const names[] = {"Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"};
     for (int i = 0, step = wide / 5; i < 5; i++) {

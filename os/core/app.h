@@ -72,7 +72,7 @@ void saver_awake(uint64_t now); // as if touched
 void saver_poll(uint64_t now, int allowed);
 int saver_touch(int type, uint64_t now); // 1 if the touch was for the saver
 int saver_draw(uint64_t now, int force);
-void show_open(uint64_t now); // the full program, still being tried out
+void show_open(uint64_t now); // the full program
 int show_draw(uint64_t now, int force);
 int weather_code(void);
 void weather_hours(int x, int y, int w); // the next twelve, 145 high

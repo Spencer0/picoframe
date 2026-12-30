@@ -209,7 +209,7 @@ static void draw_apps(void) {
 }
 
 static void draw_saver(void) {
-    static const char *const names[SAVERS] = {"Off", "Weather and time", "Today's headlines", "The show (test)"};
+    static const char *const names[SAVERS] = {"Off", "Weather and time", "Today's headlines", "The full show"};
     int which = saver_which(-1);
     for (int i = 0; i < SAVERS; i++) {
         int x = 40 + i * SV_STEP, cx = x + SV_W / 2, l = gfx_left, t = gfx_top, r = gfx_right, b = gfx_bottom;

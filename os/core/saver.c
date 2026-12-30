@@ -18,10 +18,7 @@ static void load(void) {
 
 int saver_which(int to) {
     load();
-    if (to >= 0 && to < SAVERS && to != set.which) {
-        set.which = to;
-        if (to != SAVER_SHOW) plat_save("saver", &set, sizeof set); // a trial: after a restart it is as it was
-    }
+    if (to >= 0 && to < SAVERS && to != set.which) set.which = to, plat_save("saver", &set, sizeof set);
     return set.which;
 }
 

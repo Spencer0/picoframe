@@ -22,6 +22,7 @@ void test_weather(const char *dir, uint64_t now);
 void test_news(const char *dir, uint64_t now);
 
 void plat_clock(Clock *c) { *c = fake; }
+Clock *host_clock(void) { return &fake; }
 void plat_log(const char *s) { puts(s); }
 int plat_load(const char *name, void *buf, int len) {
     for (int i = 0; i < 16; i++)

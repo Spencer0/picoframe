@@ -41,7 +41,7 @@ static const char *rooms(int living, int all) {
     static char b[2000];
     snprintf(b, sizeof b, "{\"1\":{\"name\":\"Living room\",\"lights\":[\"1\",\"12\",\"99\"],\"sensors\":[],\"type\":\"Room\",\"state\":{\"all_on\":%s,\"any_on\":%s},\"class\":\"Living room\",\"action\":{\"on\":true,\"bri\":144}},"
              "\"7\":{\"name\":\"Entertainment area 1\",\"type\":\"Entertainment\",\"state\":{\"all_on\":false,\"any_on\":false}},"
-             "\"82\":{\"name\":\"Upstairs, all of it and the attic\",\"type\":\"Zone\",\"state\":{\"any_on\":false,\"all_on\":false}}}", all ? "true" : "false", living ? "true" : "false");
+             "\"82\":{\"name\":\"Upstairs, all of it and the attic\",\"lights\":[\"1\"],\"type\":\"Zone\",\"state\":{\"any_on\":false,\"all_on\":false}}}", all ? "true" : "false", living ? "true" : "false");
     return b;
 }
 static const char lights[] = "{\"1\":{\"state\":{\"on\":true,\"bri\":254,\"hue\":8000,\"sat\":140,\"colormode\":\"ct\",\"alert\":\"select\",\"reachable\":true},\"type\":\"Extended color light\",\"name\":\"Lamp \\\"A\\\"\"},"
@@ -72,7 +72,7 @@ void test_hue(const char *dir, uint64_t now) {
     REPLY(rooms(1, 0)), STEP();
     CHECK(ASKED("GET", "/abc-DEF123/lights") && !have);
     REPLY(lights), STEP();
-    CHECK(have && count[0] == 2 && things[0][0].on && things[0][0].some && things[0][1].id == 82);
+    CHECK(have && count[ROOMS] == 1 && things[0][0].on && things[0][0].some && count[ZONES] == 1 && things[ZONES][0].id == 82);
     CHECK(count[1] == 2 && things[1][1].id == 12 && !strcmp(things[1][1].name, "Ann's Hall") && !things[1][1].there && !strcmp(things[1][0].name, "Lamp \"A\""));
     shot(dir, "lights_rooms");
     CHECK(ASKED("GET", "/abc-DEF123/scenes"));
@@ -89,8 +89,9 @@ void test_hue(const char *dir, uint64_t now) {
     CHECK(!things[0][0].on);
     WAIT(800);
     CHECK(ASKED("PUT", "/abc-DEF123/groups/1/action") && !strcmp(asked.body, "{\"on\":false}"));
-    TAP(200, 200), TAP(600, 200); // both on, while that is on its way
-    CHECK(nwants == 3);
+    TAP(200, 200), TAP(1100, 60), TAP(200, 200), STEP(); // the room on, then its zone off, while that is on its way
+    CHECK(tab == ZONES && nwants == 3 && !things[ZONES][0].on && things[0][0].some && !things[1][0].on);
+    shot(dir, "lights_zones");
     REPLY("[{\"success\":{\"/groups/1/action/on\":false}}]");
     WAIT(800);
     CHECK(ASKED("PUT", "/abc-DEF123/groups/1/action") && !strcmp(asked.body, "{\"on\":true}"));
@@ -107,7 +108,7 @@ void test_hue(const char *dir, uint64_t now) {
     CHECK(things[0][0].on && !things[0][0].some);
     REPLY("{}"); // no scenes this time
     CHECK(!scene_count);
-    TAP(1100, 60), STEP(); // the lights themselves
+    TAP(900, 60), STEP(); // the lights themselves
     shot(dir, "lights_lights");
     TAP(200, 200), STEP();
     CHECK(ASKED("PUT", "/abc-DEF123/lights/1/state") && !strcmp(asked.body, "{\"on\":false}"));
@@ -115,14 +116,14 @@ void test_hue(const char *dir, uint64_t now) {
     CHECK(!nwants && *trouble);
     WAIT(3000), REPLY(rooms(1, 1)), STEP(), REPLY(lights), STEP();
     CHECK(!*trouble && things[1][0].on);
-    TAP(560, 60), STEP();
+    TAP(430, 60), STEP();
     CHECK(ASKED("PUT", "/abc-DEF123/groups/0/action") && !strcmp(asked.body, "{\"on\":false}") && !any_on() && !things[0][0].on);
     REPLY("[{\"success\":{}}]"), STEP();
 
     // A partial picture is the same as a whole one.
     static uint32_t was[1280 * 800];
     for (int i = 0; i < 40; i++) {
-        static const short xs[] = {200, 600, 560, 900, 1100}, ys[] = {200, 200, 60, 60, 60};
+        static const short xs[] = {200, 600, 430, 900, 1100}, ys[] = {200, 200, 60, 60, 60};
         app_touch(i & 1 ? UP : DOWN, xs[i / 2 % 5], ys[i / 2 % 5], now);
         for (int k = 0; k < 8; k++) app_draw(now);
         memcpy(was, gfx_px, sizeof was);
@@ -134,7 +135,7 @@ void test_hue(const char *dir, uint64_t now) {
     tab = page = nwants = doing = 0, tapped_at = 0;
     WAIT(3100), REPLY(rooms(1, 1)), STEP(), REPLY(lights), STEP(), WAIT(3100), REPLY(rooms(1, 1)), STEP(), REPLY(lights), STEP();
     CHECK(things[0][0].in[1] == 12 && percent(&things[0][0], 0) == 100 && color_of(&things[0][0], 0) == -1 && can(&things[0][0], 0) == (DIMS | COLORS));
-    TAP(80, 200), STEP();
+    app_touch(DOWN, 80, 200, now), WAIT(700), app_touch(UP, 80, 200, now), STEP();
     CHECK(one_id == 1 && the_one() == &things[0][0]);
     shot(dir, "lights_one");
     n = asked.n;
@@ -178,7 +179,7 @@ void test_hue(const char *dir, uint64_t now) {
     CHECK(one_id == 1 && nwants <= 1);
     app_touch(UP, 300, 200, now);
     CHECK(one_id == 1 && !things[0][0].on);
-    TAP(1100, 60), tab = 1, TAP(500, 180), STEP();
+    TAP(1100, 60), tab = 1, app_touch(DOWN, 500, 180, now), WAIT(700), app_touch(UP, 500, 180, now), STEP();
     CHECK(one_id == 12), shot(dir, "lights_plug"); // no dimming
     TAP(600, 270), TAP(600, 640);
     CHECK(one_id == 12 && !things[1][1].bri);
@@ -186,14 +187,39 @@ void test_hue(const char *dir, uint64_t now) {
     CHECK(!the_one());
     one_id = 0;
 
+    // Sliding on a tile: brighter or darker by as much as the finger moves, sent no faster than the bridge can follow, and it never switches off.
+    tab = ROOMS, page = 0, app_redraw(), app_draw(now), answer_status = 200, snprintf(answer, sizeof answer, "[]"), WAIT(2000), answer_status = 0;
+    doing = nwants = 0, next_at = now + 60000000;
+    set(&things[0][0], 0, 1, 127, -1, -1, now), nwants = 0, app_redraw(), app_draw(now);
+    app_touch(DOWN, 200, 200, now), app_touch(MOVE, 210, 203, now);
+    CHECK(percent(&things[0][0], 0) == 50 && !nwants); // a finger is never quite still
+    for (int i = 0; i <= 10; i++) {
+        app_touch(MOVE, 216 + i * 10, 200 + i, now);
+        for (int k = 0; k < 8; k++) app_draw(now);
+        memcpy(was, gfx_px, sizeof was), app_redraw(), app_draw(now);
+        CHECK(!memcmp(was, gfx_px, sizeof was));
+    }
+    CHECK(percent(&things[0][0], 0) == 50 + 100 * 100 / TW && nwants == 1 && wants[0].bri == things[1][0].bri && !one_id);
+    shot(dir, "lights_sliding");
+    app_touch(MOVE, 1200, 700, now), CHECK(percent(&things[0][0], 0) == 100); // also away from the tile
+    app_touch(MOVE, 0, 200, now), CHECK(things[0][0].on && percent(&things[0][0], 0) < 5);
+    now += 2000000, app_draw(now), CHECK(!one_id); // sliding is not holding
+    app_touch(UP, 0, 200, now), CHECK(things[0][0].on && held == NOTHING);
+    set(&things[0][0], 0, 0, -1, -1, -1, now), app_touch(DOWN, 200, 200, now), app_touch(MOVE, 300, 200, now), app_touch(UP, 300, 200, now);
+    CHECK(things[0][0].on && things[ZONES][0].on && percent(&things[0][0], 0) == 21); // off counts as 0
+    tab = LIGHTS, nwants = 0, app_touch(DOWN, 500, 200, now), app_touch(MOVE, 620, 200, now), app_touch(UP, 620, 200, now);
+    CHECK(!nwants); // no dimming that one
+    next_at = 0;
+
     // Many lights, then damaged answers: nothing may be read or written past the end.
     int k = snprintf(answer, sizeof answer, "{");
     for (int i = 1; i < 90; i++) k += snprintf(answer + k, 200, "%s\"%d\":{\"name\":\"Light %d\",\"state\":{\"on\":%s,\"reachable\":true}}", i > 1 ? "," : "", i, i, i % 3 ? "true" : "false");
     snprintf(answer + k, 2, "}");
     read_things(1, answer), tab = 1, page = 0, app_redraw(), app_draw(now);
     CHECK(count[1] == MOST);
-    app_touch(DOWN, 900, 500, now), app_touch(MOVE, 300, 500, now), app_touch(UP, 300, 500, now), app_draw(now);
+    app_touch(DOWN, 900, 600, now), app_touch(MOVE, 900, 300, now), app_touch(UP, 900, 300, now), app_draw(now);
     CHECK(page == 1);
+    TAP(640, 780), CHECK(page == 2), app_draw(now);
     shot(dir, "lights_many");
     static const char *const bits[] = {"[", "]", "{", "}", "\"", "\\", ":", ",", "\"1\":", "\"name\":\"", "\"state\":", "{\"on\":true}", "99999999999", "\"error\":", "\\u20", " "};
     for (int round = 0; round < 3000; round++) {

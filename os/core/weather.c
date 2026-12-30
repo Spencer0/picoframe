@@ -394,6 +394,38 @@ void weather_row(int cx, int y) { // for the screensaver: one line, y is its mid
     if (next) gfx_text(F_UI, x, y + 42, LEFT, next, 0xffffff, 200);
 }
 
+const char *weather_at(int lon) { return load(), lon ? place.lon : place.lat; }
+
+int weather_say(char *out, int size) {
+    if (!current() || size < 200) return 0;
+    Clock c;
+    plat_clock(&c);
+    char *p = out, then[24], what[20];
+    int k = 0, late = c.hour >= 17;
+    for (const char *s = words(w.code, w.day); *s; s++) what[k++] = (char)(*s | 32);
+    what[k] = 0;
+    const char *next = next_change(then), *bits[] = {"It's ", 0, w.code >= 95 ? " degrees with a " : w.code >= 45 ? " degrees with " : " degrees and ", what, next ? ". " : "", next ? next : "",
+        late ? ". Tomorrow, a high of " : ". Today, a high of ", 0, " and a low of ", 0, "."};
+    int numbers[] = {w.now, w.d[late].hi, w.d[late].lo}, n = 0;
+    for (int i = 0; i < 11; i++) {
+        if (!bits[i]) p = temp(p, numbers[n++]);
+        else for (const char *s = bits[i]; *s;) *p++ = *s++;
+    }
+    *p = 0;
+    return 1;
+}
+
+void weather_days(int x, int y, int wide) {
+    static const char *const names[] = {"Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"};
+    for (int i = 0, step = wide / 5; i < 5; i++) {
+        int cx = x + i * step + step / 2;
+        gfx_text(F_SMALL, cx, y + 20, CENTER, i ? names[w.d[i].wday] : "Today", 0xffffff, 200);
+        weather_icon((float)cx, (float)y + 60, .5f, w.d[i].code, 1);
+        temp_text(F_UI, cx - 32, y + 134, CENTER, w.d[i].hi);
+        temp_text(F_SMALL, cx + 30, y + 134, CENTER, w.d[i].lo);
+    }
+}
+
 // The card's color and picture. 0 if there is no forecast worth showing: then it looks like the others.
 int weather_card(int x, int y, int cw, int ch, int in, int alpha) {
     load();

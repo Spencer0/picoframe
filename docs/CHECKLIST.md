@@ -62,6 +62,8 @@ Done on 29 Dec 2026. What is left needs hands on the frame.
 - [x] Draw: eight colors, three widths and an eraser. The drawing lasts until a restart
 - [x] Weather and summer time without the PC, straight from Open-Meteo
 - [x] Screensavers: time and weather, or headlines read by a news anchor. Picked in Settings
+- [x] News: eight anchors in shifts of three hours, an empty chair at night, the forecast, and traffic (Washington State only)
+- [x] Lights: zones, and sliding on a tile to dim it. Tap: on or off, hold: color
 - [ ] Pick the place for the weather on the frame itself
 - [ ] More games, photo slideshow, night mode
 - [x] Settings: a smooth picture without tearing, or the quickest answer to a touch

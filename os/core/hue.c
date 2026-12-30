@@ -1,4 +1,4 @@
-// Lights: rooms and lights on a Philips Hue Bridge, over the Wi-Fi of the house. The bridge is found by
+// Lights: rooms, zones and lights on a Philips Hue Bridge, over the Wi-Fi of the house. The bridge is found by
 // asking the network for one (net.c, names that end in .local) and lets us in after a press on its button.
 #include "app.h"
 #include "gfx.h"
@@ -7,8 +7,9 @@
 #include "plat.h"
 
 #define BRIDGE "http://_hue._tcp.local/api"
-enum { X0 = 40, Y0 = 150, TW = 386, TH = 112, DX = 407, DY = 128, PAGE = 15, TAB_X = 740, TAB_W = 250, ALL_X = 440, ALL_W = 260, BAR_Y = 28, BAR_H = 76 };
-enum { NOTHING = -1, ALL = -2, TAB = -3, BULB = 1000 }; // TAB: rooms, TAB - 1: lights. BULB + i: the bulb on a tile
+enum { X0 = 40, Y0 = 146, TW = 386, TH = 126, DX = 407, DY = 140, PAGE = 12, TAB_X = 560, TAB_W = 227, ALL_X = 320, ALL_W = 220, BAR_Y = 28, BAR_H = 76, FOOT_Y = 706 };
+enum { ROOMS, LIGHTS, ZONES, TABS };
+enum { NOTHING = -1, ALL = -2, PAGES = -3, TAB = -4 }; // TAB - i: that tab
 enum { DIMS = 1, COLORS = 2 }; // what a light can do
 enum { MOST = 64, REST = 3000000, SOON = 700000 };
 enum { IDLE, PAIRING, READING, SETTING };
@@ -21,15 +22,17 @@ typedef struct {
 } Thing;
 
 static struct { char key[64]; } us;
-static Thing things[2][MOST]; // rooms and lights
-static int count[2], tab, page, held = NOTHING, from_x;
+static Thing things[TABS][MOST];
+static int count[TABS], tab, page, held = NOTHING, from_x, from_y;
+static int moving, from_bri; // moving: the finger left the spot. SLIDING changes the brightness of the held one
+enum { STILL, SLIDING, ELSEWHERE };
 static int doing, request, reading, loaded, have, failures, met, watching;
 static uint64_t next_at, asked_at, tapped_at, set_at, held_at;
 static struct { int light, id, on, bri, hue, mood, tries; } wants[8]; // what was tapped and not yet sent; -1: leave it
 
 // One room or light by itself: how bright, and which color. Whites are left out on request.
-enum { DONE_X = 980, TURN_X = 700, SLIDE_Y = 190, SLIDE_H = 130, MOOD_Y = 366, MOOD_H = 104, DOT_Y = 580, DOT = 132, DOT_STEP = 152, COLOR_COUNT = 8 };
-enum { SLIDER = 1, TURN, DONE, MOODS, DOTS = MOODS + 3 };
+enum { BACK_X = 980, TURN_X = 700, SLIDE_Y = 190, SLIDE_H = 130, MOOD_Y = 366, MOOD_H = 104, DOT_Y = 580, DOT = 132, DOT_STEP = 152, COLOR_COUNT = 8 };
+enum { SLIDER = 1, TURN, BACK, MOODS, DOTS = MOODS + 3 };
 // The favorites. A room that has a scene with that name gets it, as in the Hue app. Another gets this.
 static const struct { const char *name; int bri, ct; } moods[3] = {{"Read", 254, 346}, {"Relax", 144, 447}, {"Rest", 60, 500}};
 static struct { short room; char mood, id[33], when[20]; } scenes[128];
@@ -65,7 +68,8 @@ static int yes(const char *object, const char *name) {
     return v && *v == 't';
 }
 
-static int read_things(int lights, const char *s) { // 1 if anything is different now
+static int read_kind(int kind_of, const char *s) { // 1 if anything is different now
+    int lights = kind_of == LIGHTS;
     static Thing fresh[MOST];
     const char *id, *v;
     int n = 0;
@@ -77,7 +81,7 @@ static int read_things(int lights, const char *s) { // 1 if anything is differen
         const char *state = json_member(v, "state"), *type = json_member(v, "type");
         char kind[8] = "";
         if (type) json_text(type, kind, sizeof kind);
-        if (!lights && kind[0] != 'R' && kind[0] != 'Z') continue; // rooms and zones, not what apps made for themselves
+        if (!lights && kind[0] != (kind_of == ZONES ? 'Z' : 'R')) continue; // nor what apps made for themselves
         t->id = (int)json_number(id);
         json_text(json_member(v, "name"), t->name, sizeof t->name);
         t->on = (char)yes(state, lights ? "on" : "any_on");
@@ -100,11 +104,15 @@ static int read_things(int lights, const char *s) { // 1 if anything is differen
         }
         n++;
     }
-    int same = n == count[lights] && !__builtin_memcmp(fresh, things[lights], sizeof fresh);
-    count[lights] = n;
-    __builtin_memcpy(things[lights], fresh, sizeof fresh);
-    if (lights == tab && page * PAGE >= n) page = 0;
+    int same = n == count[kind_of] && !__builtin_memcmp(fresh, things[kind_of], sizeof fresh);
+    count[kind_of] = n;
+    __builtin_memcpy(things[kind_of], fresh, sizeof fresh);
+    if (kind_of == tab && page * PAGE >= n) page = 0;
     return !same;
+}
+
+static int read_things(int lights, const char *s) { // rooms and zones come in one answer
+    return lights ? read_kind(LIGHTS, s) : read_kind(ROOMS, s) | read_kind(ZONES, s);
 }
 
 static int plain(const char *s) { // letters, digits and dashes: safe in an address
@@ -146,7 +154,7 @@ static void say(const char *s) {
 }
 
 static void forget(void) {
-    us.key[0] = 0, have = met = count[0] = count[1] = nwants = 0;
+    us.key[0] = 0, have = met = count[ROOMS] = count[LIGHTS] = count[ZONES] = nwants = 0;
     plat_save("hue", &us, sizeof us);
     redraw_all();
 }
@@ -238,7 +246,7 @@ static void want(int light, int id, int on, int bri, int hue, int mood, uint64_t
 
 static void open(uint64_t now) {
     if (!loaded) loaded = 1, plat_load("hue", &us, sizeof us), us.key[63] = 0;
-    held = NOTHING, page = 0, one_id = one_held = 0, failures = 0, trouble = "", reading = scenes_read = 0;
+    held = NOTHING, moving = STILL, page = 0, one_id = one_held = 0, failures = 0, trouble = "", reading = scenes_read = 0;
     if (!doing) next_at = now;
 }
 
@@ -282,6 +290,17 @@ static int color_of(const Thing *t, int light) { // the nearest of ours, or -1 i
     return found;
 }
 
+// The other rooms and zones with these lights: on or not, before the bridge says so.
+static void others_follow(const Thing *t) {
+    for (int g = 0; g < TABS; g++) for (int i = 0; g != LIGHTS && i < count[g]; i++) {
+        Thing *o = &things[g][i];
+        int k = 0, all = 0, lit = 0;
+        if (o == t) continue;
+        for (const Thing *l; (l = next_light(o, 0, &k));) all++, lit += l->on != 0;
+        if (all) o->on = lit > 0, o->some = lit > 0 && lit < all;
+    }
+}
+
 // Shows at once what was asked for, and asks the bridge.
 static void set(Thing *t, int light, int on, int bri, int hue, int mood, uint64_t now) {
     int k = 0;
@@ -292,6 +311,7 @@ static void set(Thing *t, int light, int on, int bri, int hue, int mood, uint64_
         if (hue >= 0 && l->can & COLORS) l->hue = hue;
         if (mood >= 0) l->bri = l->can & DIMS ? (uint8_t)moods[mood].bri : 0, l->hue = -1; // the bridge tells the rest
     }
+    others_follow(t);
     want(light, t->id, on, bri, hue, mood, now);
 }
 
@@ -305,41 +325,57 @@ static int any_on(void) {
     return 0;
 }
 
+static int pages(void) { return (count[tab] + PAGE - 1) / PAGE; }
+
 static int at(int x, int y) {
     if (!have) return NOTHING;
-    if (hits(x, y, TAB_X, 0, 2 * TAB_W, 130)) return x < TAB_X + TAB_W ? TAB : TAB - 1;
+    if (hits(x, y, TAB_X, 0, TABS * TAB_W, 130)) return TAB - (x - TAB_X) / TAB_W;
     if (hits(x, y, ALL_X, 0, ALL_W, 130)) return ALL;
+    if (y >= FOOT_Y + 44 && pages() > 1) return PAGES;
     int c = (x - X0) / DX, r = (y - Y0) / DY, i = page * PAGE + r * 3 + c;
-    return x >= X0 && y >= Y0 && c < 3 && r < 5 && (x - X0) % DX < TW && (y - Y0) % DY < TH && i < count[tab] ? (x - X0) % DX < 92 ? BULB + i : i : NOTHING;
+    return x >= X0 && y >= Y0 && c < 3 && r < PAGE / 3 && (x - X0) % DX < TW && (y - Y0) % DY < TH && i < count[tab] ? i : NOTHING;
 }
 
 static void redo(int what) {
-    int i = (what >= BULB ? what - BULB : what) - page * PAGE;
+    int i = what - page * PAGE;
     if (what >= 0) redraw(X0 + i % 3 * DX, Y0 + i / 3 * DY, TW, TH);
     else if (what == ALL) redraw(ALL_X, BAR_Y, ALL_W, BAR_H);
-    else if (what != NOTHING) redraw(TAB_X, BAR_Y, 2 * TAB_W, BAR_H);
+    else if (what <= TAB) redraw(TAB_X, BAR_Y, TABS * TAB_W, BAR_H);
+}
+
+static int look_of(int i) { // another number when that tile looks different
+    const Thing *t = &things[tab][i];
+    return (t->on | t->some << 1) + percent(t, tab == LIGHTS) * 4 + color_of(t, tab == LIGHTS) * 1000;
+}
+
+static void slide_to(Thing *t, int p, uint64_t now) { // draws again only what that changes: a whole screen takes too long
+    int was[PAGE], first = page * PAGE, lit = any_on();
+    for (int i = 0; i < PAGE && first + i < count[tab]; i++) was[i] = look_of(first + i);
+    set(t, tab == LIGHTS, 1, (p * 254 + 50) / 100, -1, -1, now);
+    for (int i = 0; i < PAGE && first + i < count[tab]; i++) if (look_of(first + i) != was[i]) redo(first + i);
+    if (any_on() != lit) redo(ALL);
 }
 
 static void show_one(int i) { one_id = things[tab][i].id, one_held = 0, held = NOTHING, redraw_all(); }
 
 static void touch_one(Thing *t, int type, int x, int y, uint64_t now) {
-    int abilities = can(t, tab), what = 0, dot = (x - X0) / DOT_STEP;
+    int light = tab == LIGHTS, abilities = can(t, light), what = 0, dot = (x - X0) / DOT_STEP;
     if (abilities & DIMS && hits(x, y, 0, SLIDE_Y - 10, W, SLIDE_H + 20)) what = SLIDER;
     else if (abilities & DIMS && hits(x, y, X0, MOOD_Y, W - 2 * X0, MOOD_H) && (x - X0) / DX < 3) what = MOODS + (x - X0) / DX;
     else if (hits(x, y, TURN_X, 0, 260, 130)) what = TURN;
-    else if (hits(x, y, DONE_X, 0, 300, 130)) what = DONE;
+    else if (hits(x, y, BACK_X, 0, 300, 130)) what = BACK;
     else if (abilities & COLORS && hits(x, y, X0, DOT_Y - 10, W - 2 * X0, DOT + 20) && dot < COLOR_COUNT) what = DOTS + dot;
     if (type == DOWN) one_held = what;
     if (one_held == SLIDER) { // follows the finger, also when it wanders off
         int bri = (x - X0) * 254 / (W - 2 * X0);
         bri = bri < 1 ? 1 : bri > 254 ? 254 : bri;
-        if (!t->on || percent(t, tab) != (bri * 100 + 127) / 254 || type == UP) set(t, tab, 1, bri, -1, -1, now);
+        if (!t->on || percent(t, light) != (bri * 100 + 127) / 254 || type == UP) set(t, light, 1, bri, -1, -1, now);
         redraw(0, SLIDE_Y - 64, W, SLIDE_H + 64), redraw(TURN_X, BAR_Y, 260, BAR_H);
     } else if (type == UP && one_held && one_held == what) {
-        if (what == TURN) set(t, tab, !t->on, -1, -1, -1, now);
-        else if (what == DONE) one_id = 0;
-        else if (what < DOTS) set(t, tab, 1, -1, -1, what - MOODS, now);
-        else set(t, tab, 1, -1, colors[what - DOTS].hue, -1, now);
+        if (what == TURN) set(t, light, !t->on, -1, -1, -1, now);
+        else if (what == BACK) one_id = 0;
+        else if (what < DOTS) set(t, light, 1, -1, -1, what - MOODS, now);
+        else set(t, light, 1, -1, colors[what - DOTS].hue, -1, now);
     }
     if (type == UP) one_held = 0;
     if (type != MOVE && what != SLIDER) redraw_all();
@@ -349,27 +385,41 @@ static void touch(int type, int x, int y, uint64_t now) {
     int now_at = at(x, y);
     Thing *one = the_one();
     if (one) return touch_one(one, type, x, y, now);
-    if (type == DOWN) held = now_at, held_at = now, from_x = x, redo(held);
-    if (type == MOVE && held != NOTHING && now_at != held) redo(held), held = NOTHING;
+    if (type == DOWN) held = now_at, held_at = now, from_x = x, from_y = y, moving = STILL, redo(held);
+    int dx = x - from_x, dy = y - from_y, far = dx > 16 || dx < -16 || dy > 16 || dy < -16;
+    if (type != DOWN && moving == STILL && held != NOTHING && (now_at != held || far)) {
+        int across = (dx < 0 ? -dx : dx) > (dy < 0 ? -dy : dy);
+        Thing *t = held >= 0 ? &things[tab][held] : 0;
+        if (t && across && t->there && can(t, tab == LIGHTS) & DIMS) {
+            moving = SLIDING, from_bri = t->on ? percent(t, tab == LIGHTS) : 0;
+            from_x += dx > 0 ? 16 : -16, dx = x - from_x, redo(held); // it starts from here, without a jump
+        } else moving = ELSEWHERE, redo(held), held = NOTHING;
+    }
+    if (moving == SLIDING && held >= 0 && held < count[tab]) {
+        Thing *t = &things[tab][held];
+        int p = from_bri + dx * 100 / TW; // the width of a tile is all there is
+        p = p < 1 ? 1 : p > 100 ? 100 : p;
+        if (!t->on || percent(t, tab == LIGHTS) != p) slide_to(t, p, now);
+        if (type == UP) held = NOTHING, redraw_all();
+    }
     if (type != UP) return;
     if (held != NOTHING && held == now_at) {
-        if (held >= BULB) return show_one(held - BULB);
         if (held >= 0) {
             Thing *t = &things[tab][held];
-            set(t, tab, !t->on, -1, -1, -1, now);
-            redraw(ALL_X, BAR_Y, ALL_W, BAR_H);
+            set(t, tab == LIGHTS, !t->on, -1, -1, -1, now);
+            redraw_all(); // others may share a light with it
         } else if (held == ALL) {
             int on = !any_on();
             want(0, 0, on, -1, -1, -1, now); // group 0 is every light there is
-            for (int k = 0; k < 2; k++) for (int i = 0; i < count[k]; i++) things[k][i].on = (char)on, things[k][i].some = 0;
+            for (int k = 0; k < TABS; k++) for (int i = 0; i < count[k]; i++) things[k][i].on = (char)on, things[k][i].some = 0;
             redraw_all();
-        } else tab = held == TAB - 1, page = 0, redraw_all();
-        redo(held);
-    } else if (have && (x - from_x > 120 || from_x - x > 120)) {
-        int to = page + (x < from_x ? 1 : -1);
-        if (to >= 0 && to * PAGE < count[tab]) page = to, redraw_all();
+        } else if (held == PAGES) page = (page + 1) % pages(), redraw_all();
+        else tab = TAB - held, page = 0, redraw_all();
+    } else if (have && moving != SLIDING && (dy > 90 || dy < -90)) {
+        int to = page + (dy < 0 ? 1 : -1);
+        if (to >= 0 && to < pages()) page = to, redraw_all();
     }
-    held = NOTHING;
+    held = NOTHING, moving = STILL;
 }
 
 static void name_text(int x, int y, const char *s, int room, uint32_t c, int a) {
@@ -387,23 +437,34 @@ void hue_bulb(int cx, int cy, float s, uint32_t c, int a) {
 }
 
 static void draw_things(void) {
+    int l0 = gfx_left, t0 = gfx_top, r0 = gfx_right, b0 = gfx_bottom, light = tab == LIGHTS;
     for (int k = 0; k < PAGE && page * PAGE + k < count[tab]; k++) {
         const Thing *t = &things[tab][page * PAGE + k];
-        int x = X0 + k % 3 * DX, y = Y0 + k / 3 * DY, in = held == page * PAGE + k ? 5 : 0, lit = t->on && t->there;
-        int c = lit ? color_of(t, tab) : -1, p = lit ? percent(t, tab) : 0;
-        uint32_t ink = lit && c < 0 ? 0x3a2606 : 0xffffff;
+        int x = X0 + k % 3 * DX, y = Y0 + k / 3 * DY, down = held == page * PAGE + k, in = down && moving == STILL ? 5 : 0, lit = t->on && t->there;
+        int c = lit ? color_of(t, light) : -1, p = lit ? percent(t, light) : 0;
+        uint32_t full = c >= 0 ? gfx_mix(colors[c].rgb, 0x231a2e, 60) : t->some ? 0xe0b46a : 0xffc857;
         char b[24], *e = add(b, !t->there ? "No power" : t->some ? "Some on" : t->on ? "On" : "Off");
         if (p) add(put_num(add(e, ", "), (unsigned)p, 1), "%");
-        gfx_round(x + in, y + in, TW - 2 * in, TH - 2 * in, 28, !lit ? 0xffffff : c >= 0 ? gfx_mix(colors[c].rgb, 0x231a2e, 60) : t->some ? 0xe0b46a : 0xffc857, lit ? 255 : in ? 50 : 26);
-        gfx_round(x + 10, y + 16, 80, 80, 40, lit ? 0x000000 : 0xffffff, held == BULB + page * PAGE + k ? 90 : lit ? 40 : 18);
-        hue_bulb(x + 50, y + TH / 2, 0.7f, lit ? 0xffffff : 0x8d8aa4, 255);
-        name_text(x + 104, y + 48, t->name, TW - 118, ink, t->there ? 255 : 120);
-        gfx_text(F_UI, x + 104, y + 88, LEFT, b, ink, lit ? 200 : 130);
+        // As far as it is bright the tile has its color. The words go over both parts, each in an ink that shows.
+        int end = x + (lit && p ? TW * p / 100 : lit ? TW : 0);
+        for (int half = 0; half < 2; half++) {
+            int left = half ? end : x, right = half ? x + TW : end;
+            gfx_clip(left > l0 ? left : l0, t0, right < r0 ? right : r0, b0);
+            if (gfx_left >= gfx_right) continue;
+            uint32_t ink = !half && c < 0 ? 0x3a2606 : 0xffffff;
+            if (lit) gfx_round(x + in, y + in, TW - 2 * in, TH - 2 * in, 28, half ? gfx_mix(full, 0x231a2e, 175) : full, 255);
+            else gfx_round(x + in, y + in, TW - 2 * in, TH - 2 * in, 28, 0xffffff, in ? 50 : 26);
+            hue_bulb(x + 50, y + TH / 2, 0.7f, lit ? 0xffffff : 0x8d8aa4, 255);
+            name_text(x + 98, y + 56, t->name, TW - 112, ink, t->there ? 255 : 120);
+            gfx_text(F_UI, x + 98, y + 98, LEFT, b, ink, lit ? 200 : 130);
+        }
+        gfx_clip(l0, t0, r0, b0);
     }
-    if (count[tab] && count[tab] - page * PAGE <= 12) gfx_text(F_UI, W / 2, 740, CENTER, "Tap a bulb for Read, Relax, Rest, brightness and color", 0xb9bfe0, 200);
-    int pages = (count[tab] + PAGE - 1) / PAGE;
-    for (int i = 0; pages > 1 && i < pages; i++) gfx_round(W / 2 - pages * 14 + i * 28, 782, 12, 12, 6, 0xffffff, i == page ? 255 : 90);
-    if (!count[tab]) gfx_text(F_DATE, W / 2, 440, CENTER, tab ? "No lights on this bridge" : "No rooms yet. Make them in the Hue app.", 0xffffff, 200);
+    int many = pages();
+    if (count[tab]) gfx_text(F_UI, W / 2, FOOT_Y + 34, CENTER, "Tap: on or off      Slide: brightness      Hold: color", 0xb9bfe0, 255);
+    for (int i = 0; many > 1 && i < many; i++) gfx_round(W / 2 - many * 20 + i * 40 + 11, FOOT_Y + 58, 18, 18, 9, 0xffffff, i == page ? 255 : 90);
+    static const char *const none[TABS] = {"No rooms yet. Make them in the Hue app.", "No lights on this bridge", "No zones yet. Make them in the Hue app."};
+    if (!count[tab]) gfx_text(F_DATE, W / 2, 440, CENTER, none[tab], 0xffffff, 200);
 }
 
 static void draw_waiting(void) {
@@ -416,12 +477,12 @@ static void draw_waiting(void) {
 }
 
 static void draw_one(const Thing *t) {
-    int abilities = can(t, tab), lit = t->on && t->there, p = lit ? percent(t, tab) : 0, c = lit ? color_of(t, tab) : -1;
+    int light = tab == LIGHTS, abilities = can(t, light), lit = t->on && t->there, p = lit ? percent(t, light) : 0, c = lit ? color_of(t, light) : -1;
     name_text(150, 82, t->name, TURN_X - 170, 0xffffff, 255);
     gfx_round(TURN_X, BAR_Y, 260, BAR_H, 24, 0xffffff, one_held == TURN ? 90 : 34);
     gfx_text(F_UI, TURN_X + 130, BAR_Y + 50, CENTER, t->on ? "Turn off" : "Turn on", 0xffffff, 255);
-    gfx_round(DONE_X, BAR_Y, 260, BAR_H, 24, 0xd9487d, one_held == DONE ? 180 : 255);
-    gfx_text(F_UI, DONE_X + 130, BAR_Y + 50, CENTER, "Done", 0xffffff, 255);
+    gfx_round(BACK_X, BAR_Y, 260, BAR_H, 24, 0xd9487d, one_held == BACK ? 180 : 255);
+    gfx_text(F_UI, BACK_X + 130, BAR_Y + 50, CENTER, "Back", 0xffffff, 255);
     if (!t->there) gfx_text(F_UI, 150, 124, LEFT, "No power, or out of reach", 0xffc857, 255);
     if (!(abilities & DIMS)) {
         gfx_text(F_DATE, W / 2, 440, CENTER, "This one only goes on and off", 0xffffff, 200);
@@ -451,7 +512,7 @@ static void draw_one(const Thing *t) {
 }
 
 static int draw(uint64_t now, int force) {
-    if (held >= 0 && held < BULB && now - held_at > 600000) show_one(held); // held down for a moment
+    if (held >= 0 && held < count[tab] && moving == STILL && now - held_at > 600000) show_one(held); // held down for a moment
     if (!redraw_next(force)) return 0;
     gfx_gradient(0x231a2e, 0x100d18);
     draw_home_button(255, 0);
@@ -461,10 +522,11 @@ static int draw(uint64_t now, int force) {
     if (!have) return draw_waiting(), 1;
     gfx_round(ALL_X, BAR_Y, ALL_W, BAR_H, 24, 0xffffff, held == ALL ? 90 : 34);
     gfx_text(F_UI, ALL_X + ALL_W / 2, BAR_Y + 50, CENTER, any_on() ? "All off" : "All on", 0xffffff, 255);
-    gfx_round(TAB_X, BAR_Y, 2 * TAB_W, BAR_H, 24, 0xffffff, 24);
-    for (int i = 0; i < 2; i++) {
+    gfx_round(TAB_X, BAR_Y, TABS * TAB_W, BAR_H, 24, 0xffffff, 24);
+    static const char *const names[TABS] = {"Rooms", "Lights", "Zones"};
+    for (int i = 0; i < TABS; i++) {
         if (i == tab || held == TAB - i) gfx_round(TAB_X + i * TAB_W, BAR_Y, TAB_W, BAR_H, 24, i == tab ? 0xd9487d : 0xffffff, i == tab ? 255 : 60);
-        gfx_text(F_UI, TAB_X + i * TAB_W + TAB_W / 2, BAR_Y + 50, CENTER, i ? "Lights" : "Rooms", 0xffffff, 255);
+        gfx_text(F_UI, TAB_X + i * TAB_W + TAB_W / 2, BAR_Y + 50, CENTER, names[i], 0xffffff, 255);
     }
     if (*trouble) gfx_text(F_UI, W / 2, 138, CENTER, trouble, 0xffc857, 255);
     draw_things();

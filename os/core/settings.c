@@ -227,7 +227,7 @@ static void draw_saver(void) {
         }
         if (i == 2) { // the anchor behind the desk
             gfx_clip(l, t, r, b < SV_Y + 206 ? b : SV_Y + 206);
-            news_anchor(cx, SV_Y + 106, 0.6f, 4, 0, 0, 0);
+            news_anchor(0, cx, SV_Y + 106, 0.6f, 4, 0, 0, 0);
             gfx_clip(l, t, r, b);
             gfx_fill(x + 14, SV_Y + 198, SV_W - 28, 24, 0xd23b46, 255);
         }
@@ -244,7 +244,7 @@ static void draw_saver(void) {
     gfx_round(980, WAIT_Y, 260, 76, 24, 0xffffff, held == SHOW ? 90 : 34);
     gfx_text(F_UI, 1110, WAIT_Y + 50, CENTER, "Show it now", 0xffffff, off ? 100 : 255);
     gfx_text(F_UI, 50, 722, LEFT, "A touch brings back what was open. It does not start over the Clock app.", 0xb9bfe0, 255);
-    gfx_text(F_UI, 50, 764, LEFT, "Headlines: Google News, BBC News, NPR and Hacker News.", 0xb9bfe0, 255);
+    gfx_text(F_UI, 50, 764, LEFT, "News: Google, BBC, NPR and Hacker News. No anchor from 10 PM to 6 AM.", 0xb9bfe0, 255);
 }
 
 static int draw(uint64_t now, int force) {

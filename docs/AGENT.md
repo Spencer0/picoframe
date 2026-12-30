@@ -38,7 +38,7 @@ Run these from the repository root:
       plat.h     what apps may ask of the machine: clock, saves, stats, a line to the PC
       keyboard.c the on-screen keyboard. redraw() in app.c: draw only a part of the picture again
       home.c     the cards. clock.c g2048.c weather.c monitor.c code.c settings.c web.c hue.c snake.c draw.c: the apps
-      saver.c    the screensaver, over any app: when it starts, and time with weather. news.c: headlines and the anchor
+      saver.c    the screensaver, over any app: when it starts, and time with weather. news.c: headlines, eight anchors in shifts, forecast, traffic
       json.c     reading answers from GitHub and the Hue Bridge
       hub.c      asking Claude through GitHub. http.c tls.c cipher.c: secure connections
     os/kernel/   our kernel: start.S, kernel.c (main loop), frame.c (screen, touch, sensor), store.c (saves),

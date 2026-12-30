@@ -27,6 +27,9 @@ void app_touch(int type, int x, int y, uint64_t now);
 void app_line(const char *line); // one line of text from the PC bridge
 void weather_line(const char *line);
 int weather_place(const char *text); // latitude, longitude and name: where the frame is. 0 if that is not a place
+const char *weather_at(int lon); // where the frame is, in degrees; "" if it was not told
+int weather_say(char *out, int size); // the forecast, to be read out. 0 if there is none
+void weather_days(int x, int y, int w); // five days side by side, 140 high
 int weather_news(void); // another number after each change
 int weather_card(int x, int y, int w, int h, int in, int alpha); // on the home screen. 0 if there is nothing to show
 void weather_poll(uint64_t now, int calm);
@@ -71,7 +74,8 @@ int saver_touch(int type, uint64_t now); // 1 if the touch was for the saver
 int saver_draw(uint64_t now, int force);
 void news_open(uint64_t now);
 int news_draw(uint64_t now, int force);
-void news_anchor(float cx, float cy, float s, int mouth, int blink, float hx, float hy);
+enum { ANCHORS = 8 };
+void news_anchor(int who, float cx, float cy, float s, int mouth, int blink, float hx, float hy);
 
 void web_lost(void); // before http_get, when the Web app does not show
 int web_busy(void); // still loading or rolling

@@ -1,0 +1,41 @@
+# Every push is tested and built for the frame, which offers it in Settings. See docs/CLAUDE_ON_GITHUB.md.
+name: Build
+
+on:
+  push:
+    branches: [main]
+    paths: ["os/**", "tools-src/**", ".github/workflows/build.yml"]
+
+permissions:
+  contents: write
+
+concurrency:
+  group: build
+  cancel-in-progress: true # only the newest one matters
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0 # the version is the number of commits
+
+      - name: Tools
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -qq -y clang lld llvm python3-pil > /dev/null
+          mkdir -p build
+
+      - name: Test
+        run: python3 -I tools-src/pctest.py
+
+      - name: Build
+        run: python3 -I tools-src/mkkernel.py public
+
+      - name: Hand it over
+        run: |
+          have=$(git show origin/frame-build:version.txt 2>/dev/null | head -n 1 || true)
+          if [ "${have:-0}" -gt "$(git rev-list --count HEAD)" ]; then echo "Something newer is there already."; exit 0; fi
+          bash tools-src/handover.sh

@@ -151,7 +151,7 @@ void app_touch(int type, int x, int y, uint64_t now) {
 }
 
 int app_draw(uint64_t now) {
-    hub_poll(now, cur == CODE);
+    hub_poll(now, cur == CODE, cur == SETTINGS && !saver_on());
     hue_poll(now, cur == HUE && !saver_on());
     weather_poll(now, saver_on() || cur == WEATHER || cur == HOME || cur == CLOCK);
     if (next >= 0) app_start(next, now);

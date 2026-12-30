@@ -137,6 +137,36 @@ void test_hub(const char *dir, uint64_t now) {
         for (int i = rand() % 200; i > 0; i--) k += snprintf(answer + k, 40, "%s", bits[rand() % 17]);
         told[0] = 0, on_talk(answer);
     }
+    // Settings: a newer version is offered, fetched and started. The old key does not matter.
+    n = asked.n, ran = 0, mine = 57, no_key = 0, us.issue = 0, working = 0, build = 0;
+    now += 60000000, app_start(SETTINGS, now), STEP(), STEP();
+    CHECK(asked.n == n + 1 && strstr(asked.url, "/contents/version.txt?ref=frame-build") && strstr(asked.auth, "DEF"));
+    REPLY(401, "{}"), STEP();
+    CHECK(asked.n == n + 2 && !strstr(asked.auth, "Bearer") && us.key[0]);
+    REPLY(200, "57\nThe same"), STEP();
+    CHECK(hub_state() == UP_CURRENT);
+    TAP(1115, 66), STEP(), shot(dir, "settings_current");
+    app_start(HOME, now), now += 60000000, app_start(SETTINGS, now), STEP(), STEP();
+    CHECK(asked.n == n + 3);
+    REPLY(200, "58\nThe full show is a regular screensaver, and the choice is remembered after that\n"), STEP();
+    CHECK(hub_state() == UP_READY && newest == 58);
+    shot(dir, "settings_update"), TAP(1115, 66), STEP(), shot(dir, "settings_update_apps"), TAP(615, 66), STEP(), shot(dir, "settings_update_saver");
+    CHECK(asked.n == n + 3 && !ran);
+    TAP(1109, 730), STEP();
+    CHECK(asked.n == n + 4 && strstr(asked.url, "/contents/kernel.bin") && hub_state() == UP_COMING);
+    shot(dir, "settings_update_coming");
+    TAP(1109, 730), STEP(), CHECK(asked.n == n + 4);
+    REPLY(200, "damaged"), STEP();
+    CHECK(hub_state() == UP_FAILED);
+    shot(dir, "settings_update_failed");
+    TAP(1109, 730), STEP(), app_start(HOME, now), REPLY(200, "KERNEL");
+    CHECK(ran == 7 && hub_state() == UP_READY); // gone home meanwhile: no restart
+    app_start(SETTINGS, now), STEP(), TAP(1109, 730), STEP(), STEP(), REPLY(200, "KERNEL"), STEP();
+    CHECK(ran == 6 && hub_state() == UP_STARTING);
+    static const char *const odd[] = {"", "\n", "99999999999999999", "x", "58", "Not found\n\n\n"};
+    for (int i = 0; i < 6; i++) strcpy(answer, odd[i]), on_update(now, CHECKING, 1, 1), CHECK((unsigned)newest < 1000000000);
+    newest = up = want_update = no_key = 0, mine = 0, checked = check_at = now + 4000000000000;
+
     hub_new(), hub_key(""), build = 0, working = 0;
     CHECK(!hub_ready() && !us.issue);
     app_start(HOME, now);

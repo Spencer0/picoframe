@@ -45,6 +45,12 @@ def tool(name):
     return shutil.which(name) or sys.exit("%s is needed: apt-get install clang lld llvm" % name) if PUBLIC else os.path.join(BIN, name + ".exe")
 
 
+def version():
+    """The number of commits. Settings offers a system with a higher one than the one that runs."""
+    r = subprocess.run(["git", "rev-list", "--count", "HEAD"], cwd=ROOT, capture_output=True, text=True)
+    return int(r.stdout) if r.returncode == 0 else 0
+
+
 def compile_kernel(name, *flags, at):
     if not PUBLIC and not os.path.exists(os.path.join(ROOT, "build", "touch_fw.bin")):
         subprocess.run([sys.executable, "-I", os.path.join(HERE, "touchfw.py")], check=True)
@@ -54,7 +60,7 @@ def compile_kernel(name, *flags, at):
     out = os.path.join(OUT, name)
     subprocess.run([tool("clang"), "--target=armv7a-none-eabihf", "-mcpu=cortex-a7", "-mfpu=neon-vfpv4",
                     "-mfloat-abi=hard", "-marm", "-O3", "-g", "-Wall", "-Wextra", "-ffreestanding", "-mno-unaligned-access",
-                    "-fno-builtin-memcpy", "-fno-builtin-memset", *flags, *os.environ.get("KERNEL_FLAGS", "").split(), "-Ios/core", "-nostdlib", "-fuse-ld=lld",
+                    "-fno-builtin-memcpy", "-fno-builtin-memset", "-DVERSION=%d" % version(), *flags, *os.environ.get("KERNEL_FLAGS", "").split(), "-Ios/core", "-nostdlib", "-fuse-ld=lld",
                     "-Wl,-T,os/kernel/kernel.ld", "-Wl,--defsym=LINK_AT=%#x" % at, "-Wl,--no-warn-mismatch", "-o", out, *src],
                    cwd=ROOT, check=True, creationflags=LOW)
     return out
@@ -77,7 +83,7 @@ def public():
     out = os.path.join(ROOT, "build", "kernel.bin")
     with open(out, "wb") as f:
         f.write(k + struct.pack("<I", zlib.crc32(k)))
-    print("build/kernel.bin: %.2f MB" % (len(k) / 1e6))
+    print("build/kernel.bin: %.2f MB, version %d" % (len(k) / 1e6, version()))
 
 
 def image():

@@ -8,8 +8,11 @@
 #ifndef HUB_BASE
 #define HUB_BASE "https://api.github.com/repos/" // a test build can go to a stand-in on the PC
 #endif
+#ifndef VERSION
+#define VERSION 0
+#endif
 enum { REPLY_EVERY = 5000000, TALK = 24000 };
-enum { IDLE, ASKING, READING, STOPPING, STOPPED, FETCHING }; // what the request that is under way is for
+enum { IDLE, ASKING, READING, STOPPING, STOPPED, FETCHING, CHECKING, UPDATING }; // what the request that is under way is for
 
 static struct { char key[200], repo[100]; int issue; uint32_t ran_low, ran_high; } us; // ran: the last build we started, as the number of its comment
 static int loaded, doing, request, working, again, opened, want_latest, failures;
@@ -17,6 +20,9 @@ static uint64_t next_at, since, seen; // seen: the newest comment shown
 static uint64_t now_id;               // the comment that says what Claude is doing. It grows while we watch
 static int now_lines;                 // of it shown
 static uint64_t build;                // the comment that says a build is ready
+static int mine = VERSION, newest, up, no_key, want_update; // up: UP_..., no_key: GitHub refused it, and what is public opens without
+static uint64_t check_at, checked;
+static char title[80];                // what is new in the newest
 static char pending[420];             // what was asked and not sent yet
 static char body[1400], address[260], said[TALK];
 
@@ -87,10 +93,11 @@ static char *escape(char *p, const char *s) { // to go between quotes
 static void send(int what, const char *method, const char *path, const char *raw) {
     static char bearer[220];
     add(add(bearer, "Bearer "), us.key);
+    int open = !us.key[0] || (no_key && what >= CHECKING);
     Head heads[4] = {{"Authorization", bearer}, {"Accept", raw ? raw : "application/vnd.github+json"}, {"X-GitHub-Api-Version", "2022-11-28"}, {"Content-Type", "application/json"}};
     add(add(add(address, HUB_BASE), us.repo), path);
     doing = what;
-    request = http_ask(method, address, heads, body[0] ? 4 : 3, body, slen(body));
+    request = http_ask(method, address, heads + open, (body[0] ? 4 : 3) - open, body, slen(body));
 }
 
 static char *issue_path(char *p) {
@@ -99,14 +106,14 @@ static char *issue_path(char *p) {
 }
 
 static void send_ask(void) {
-    char path[60] = "/issues", title[61];
+    char path[60] = "/issues", head[61];
     char *p = add(escape(add(body, "{\"body\": \""), pending), "\"");
     if (us.issue) add(issue_path(path), "/comments");
     else {
         int n = 0;
-        while (pending[n] && n < 60) title[n] = pending[n], n++;
-        title[n] = 0;
-        p = add(escape(add(p, ", \"title\": \"Frame: "), title), "\"");
+        while (pending[n] && n < 60) head[n] = pending[n], n++;
+        head[n] = 0;
+        p = add(escape(add(p, ", \"title\": \"Frame: "), head), "\"");
     }
     add(p, "}");
     send(ASKING, "POST", path, 0);
@@ -189,11 +196,57 @@ static void trouble(void) {
     say('E', b);
 }
 
+// ---- a newer version, for Settings ---------------------------------------
+
+int hub_version(void) { return mine; }
+int hub_newest(const char **what) { return *what = title, newest; }
+int hub_state(void) { return up; }
+void hub_check(uint64_t now) { if (!checked || now - checked > 30000000) check_at = 0; }
+void hub_update(void) { if (up == UP_READY || up == UP_FAILED) up = UP_COMING, want_update = 1; }
+
+static void fetch_raw(int what, const char *path) {
+    web_lost();
+    body[0] = 0;
+    send(what, "GET", path, "application/vnd.github.raw+json");
+}
+
+static int in_settings;
+
+static void on_update(uint64_t now, int was, int good, int came) {
+    if (!good && came && http_status == 401 && us.key[0] && !no_key) { // an old key: a public repository opens without
+        no_key = 1;
+        if (was == CHECKING) check_at = 0;
+        else want_update = 1;
+        return;
+    }
+    if (was == CHECKING) {
+        check_at = now + (good ? 300000000 : 15000000);
+        if (!good) return;
+        checked = now;
+        const char *s = http_body;
+        int n = 0, v = 0;
+        while (*s >= '0' && *s <= '9' && v < 100000000) v = v * 10 + *s++ - '0';
+        while (*s && *s != '\n') s++;
+        if (*s) s++;
+        for (; *s && *s != '\n' && n < (int)sizeof title - 1; s++) title[n++] = *s >= ' ' && *s < 127 ? *s : '?';
+        title[n] = 0, newest = v;
+        up = v > mine ? UP_READY : UP_CURRENT;
+        return;
+    }
+    if (!in_settings) { up = UP_READY; return; } // gone to something else: no restart under their hands
+    const char *why = !good ? came ? "GitHub does not hand it over." : http_why : plat_run(http_body, http_size);
+    up = why ? UP_FAILED : UP_STARTING;
+    int n = 0;
+    if (why) for (; why[n] && n < (int)sizeof title - 1; n++) title[n] = why[n];
+    if (why) title[n] = 0;
+}
+
 static void answered(uint64_t now) {
     int s = http_state(request), was = doing;
     if (s == HTTP_BUSY) return;
     int good = s == HTTP_DONE && http_status / 100 == 2;
     doing = IDLE;
+    if (was >= CHECKING) return on_update(now, was, good, s == HTTP_DONE);
     if (!good && s == HTTP_FAILED && same(http_why, "something else was fetched") && was != ASKING) return; // the browser went first; try again later
     if (!good && was == READING && ++failures < 5) { // a hiccup
         next_at = now + (uint64_t)failures * REPLY_EVERY;
@@ -266,11 +319,18 @@ void hub_stop(void) {
 
 void hub_latest(void) { want_latest = 1; }
 
-void hub_poll(uint64_t now, int watched) {
+void hub_poll(uint64_t now, int watched, int settings) {
     static uint64_t told;
     static char b[60];
-    if (!loaded || !us.key[0]) return;
+    in_settings = settings;
+    if (!loaded && !settings) return;
+    load();
     if (doing) return answered(now);
+    if (settings && http_idle()) {
+        if (want_update) return want_update = 0, fetch_raw(UPDATING, "/contents/kernel.bin?ref=frame-build");
+        if (now >= check_at && up != UP_COMING && up != UP_STARTING) return fetch_raw(CHECKING, "/contents/version.txt?ref=frame-build");
+    } else if (want_update && !settings) want_update = 0, up = UP_READY;
+    if (!us.key[0]) return;
     if (pending[0]) return send_ask();
     if (want_latest || (build && watched)) { // never while someone is reading or playing something else
         want_latest = 0;

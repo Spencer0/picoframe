@@ -49,8 +49,11 @@ static char low(char c) { return c >= 'A' && c <= 'Z' ? (char)(c + 32) : c; }
 static int is_letter(char c) { return low(c) >= 'a' && low(c) <= 'z'; }
 
 static int has(const char *s, const char *what) { // as the start of a word, in any case. A trailing . means the whole word
+#ifdef HAS_COUNT
+    HAS_COUNT++;
+#endif
     for (int i = 0; s[i]; i++) {
-        if (i && is_letter(s[i - 1])) continue;
+        if (low(s[i]) != what[0] || (i && is_letter(s[i - 1]))) continue;
         int k = 0;
         while (what[k] && what[k] != '.' && low(s[i + k]) == what[k]) k++;
         if (!what[k] || (what[k] == '.' && !is_letter(s[i + k]))) return 1;
@@ -81,7 +84,7 @@ static const char *const grim[] = {"kill", "dead", "die.", "dies", "died", "deat
 static const char *const light[] = {"ways", "life", "dog", "cat.", "cats", "music", "film", "movie", "recipe", "happy", "love", "museum", "baby", "festival", "book", "bird", "space", "fun.", "funny", "joy", "world record", "oldest", "tiny", "giant",
     "game", "art.", "garden", "cook", "puzzle", "best.", "dance", "new year", "holiday", "friend", "whale", "penguin", "photos", "built", "toy", 0};
 
-static int topic(const Story *t) {
+static int find_topic(const Story *t) {
     int best = NEWS_, most = 0;
     for (int i = 1; i < TOPICS; i++) {
         int n = any(t->text, about[i]) * 2 + any(t->more, about[i]);
@@ -108,7 +111,7 @@ static const struct { const char *names[4], *label; short lat, lon; } places[] =
     {{"colombia.", "colombian", "bogota", 0}, "Colombia", 5, -74}, {{"brazil", "sao paulo", "rio de", 0}, "Brazil", -16, -48}, {{"argentin", "buenos aires", "milei", 0}, "Argentina", -35, -58}, {{"chile", 0}, "Chile", -33, -71}, {{"peru", 0}, "Peru", -12, -77}, {{"antarctic", 0}, "Antarctica", -54, -60}};
 enum { PLACES = sizeof places / sizeof *places };
 
-static int place_of(const Story *t) { // -1 if it does not say
+static int find_place(const Story *t) { // -1 if it does not say
     int in_more = -1;
     for (int i = 0; i < PLACES; i++) for (int k = 0; k < 4 && places[i].names[k]; k++) {
         if (has(t->text, places[i].names[k])) return i;
@@ -116,6 +119,21 @@ static int place_of(const Story *t) { // -1 if it does not say
     }
     return in_more;
 }
+
+// Looking for all those words takes the frame a millisecond a story, so what was found is remembered.
+typedef struct { uint32_t of; int topic, place; } Fact;
+static const Fact *facts(const Story *t) {
+    static Fact known[256];
+    uint32_t h = 2166136261u;
+    for (const char *s = t->text; *s; s++) h = (h ^ (uint8_t)*s) * 16777619u;
+    for (const char *s = t->more; *s; s++) h = (h ^ (uint8_t)*s) * 16777619u;
+    if (!h) h = 1;
+    Fact *f = &known[(h ^ h >> 16) % 256];
+    if (f->of != h) *f = (Fact){h, find_topic(t), find_place(t)};
+    return f;
+}
+static int topic(const Story *t) { return facts(t)->topic; }
+static int place_of(const Story *t) { return facts(t)->place; }
 
 static uint32_t told[64]; // the stories of the last shows, so that they do not come back at once
 static int told_at;
@@ -140,29 +158,33 @@ static int alike(const char *a, const char *b) { // two long words in common: th
         while (a[i] && !is_letter(a[i])) i++;
         for (; is_letter(a[i]); i++) if (k < 22) w[k++] = low(a[i]);
         w[k] = 0;
-        if (k >= 4 && !any(w, dull) && has(b, w)) n++;
+        if (k >= 4 && has(b, w) && !any(w, dull)) n++;
     }
     return n >= 2;
 }
 
 static int picked[20], npicked;
+static uint8_t gone[256]; // the stories that are in this show, or are the same as one that is
 
 static int take(int want) { // the best story not yet in this show. want: TOP, QUICK, WORLD or FINALLY. -1 if there is none
     int n, best = -1, most = -1000;
     const Story *t = news_stories(&n);
+    if (n > (int)sizeof gone) n = sizeof gone;
+    if (!npicked) __builtin_memset(gone, 0, sizeof gone);
     for (int i = 0; i < n; i++) {
-        int score = -i / 2 - (was_told(&t[i]) ? 60 : 0), skip = 0;
-        for (int k = 0; k < npicked && !skip; k++) skip = picked[k] == i || alike(t[i].text, t[picked[k]].text);
-        if (skip) continue;
+        if (gone[i]) continue;
+        int score = -i / 2 - (was_told(&t[i]) ? 60 : 0), place = place_of(&t[i]), about_ = topic(&t[i]);
         if (want == TOP || want == FINALLY) score += t[i].more[0] ? 30 : -70;
-        for (int k = 0; k < npicked; k++) score -= (place_of(&t[i]) >= 0 && place_of(&t[i]) == place_of(&t[picked[k]]) ? 25 : 0) + (topic(&t[i]) == topic(&t[picked[k]]) ? 4 : 0);
+        for (int k = 0; k < npicked; k++) score -= (place >= 0 && place == place_of(&t[picked[k]]) ? 25 : 0) + (about_ == topic(&t[picked[k]]) ? 4 : 0);
         if (want == TOP) score -= any(t[i].text, light) * 12;
-        if (want == WORLD && (place_of(&t[i]) < 0)) continue;
+        if (want == WORLD && place < 0) continue;
         if (want == FINALLY) score += (any(t[i].text, light) * 2 + any(t[i].more, light)) * 15 - (any(t[i].text, grim) * 2 + any(t[i].more, grim)) * 25;
         if (want == FINALLY && any(t[i].text, grim)) continue;
         if (score > most) most = score, best = i;
     }
-    if (best >= 0 && npicked < 20) picked[npicked++] = best;
+    if (best < 0 || npicked == 20) return -1;
+    picked[npicked++] = best;
+    for (int i = 0; i < n; i++) if (i == best || (!gone[i] && alike(t[i].text, t[best].text))) gone[i] = 1;
     return best;
 }
 
@@ -194,7 +216,10 @@ static void write_show(void) {
     for (int i = 0; i < tops; i++) shot(TOP, a[i], (run + i) % CAMERAS, (run + i) & 1, 18000, i);
     static char w[SAY];
     if (weather_say(w, sizeof w)) shot(OUTSIDE, -1, 0, 2, 13000, 0), shot(FORECAST, -1, 0, 2, 22000, 0);
-    for (int i = 0; i < quicks; i++) shot(QUICK, d[i], 0, 0, 11000, i);
+    for (int i = 0; i < quicks; i++) {
+        int len = 2600 + (len_of(t[quick[i]].text) + len_of(t[quick[i]].more)) * 1000 / LETTERS;
+        shot(QUICK, d[i], 0, (run + i) & 1, len < 6500 ? 6500 : len > 17000 ? 17000 : len, i);
+    }
     shot(ROADS, -1, 0, 1, 25000, 0);
     for (int i = 0; i < worlds; i++) shot(WORLD, c[i], 0, 0, 15000, i);
     if (b >= 0) shot(FINALLY, b, CLOSE_UP, run & 1, 20000, 0);
@@ -228,6 +253,27 @@ static int height(int font, int w, const char *s) { // in lines, without drawing
     gfx_clip(0, 0, 0, 0);
     int n = wrap(font, 0, 0, w, 10, s, 0, -1, 0);
     return gfx_clip(l, t, r, b), n;
+}
+
+// As much of it as goes into so many lines: whole sentences if one does, else whole words.
+static const char *fit(int font, int w, int lines, const char *s) {
+    static char b[SAY + 80];
+    if (height(font, w, s) <= lines) return s;
+    int n = 0, end = 0, a = 0, z;
+    while (s[n] && n < (int)sizeof b - 4) b[n] = s[n], n++;
+    for (z = n; z - a > 1;) { // the most letters that fit
+        int mid = (a + z) / 2;
+        for (int i = 0; i < 3; i++) b[mid + i] = '.';
+        b[mid + 3] = 0;
+        if (height(font, w, b) <= lines) a = mid;
+        else z = mid;
+        for (int i = 0; i < 4; i++) b[mid + i] = mid + i < n ? s[mid + i] : 0;
+    }
+    for (int i = 1; i < a; i++) if (s[i] == '.' && s[i + 1] == ' ' && i > 30) end = i + 1;
+    if (end) return b[end] = 0, b;
+    while (a > 1 && s[a] != ' ') a--;
+    for (int i = 0; i < 3; i++) b[a + i] = '.';
+    return b[a + 3] = 0, b;
 }
 
 static void town(int base, uint32_t wall, int lit, int tall) { // a row of buildings standing on base
@@ -316,14 +362,20 @@ static uint32_t shade(int what) { // a color for each topic
     return c[what];
 }
 
+static int bar_font(const char *s) { return height(F_BOLD, 920, s) <= 2 ? F_BOLD : F_UI; } // the bar has room for two large lines or three small ones
+static int bar_y(int font, const char *s) { return LOW_Y + 57 + gfx_cap(font) / 2 - (height(font, 920, s) - 1) * (font == F_BOLD ? 51 : 36) / 2; }
+
 static void lower(const char *strap, const char *head) { // the bar with the headline
-    int w = gfx_text_w(F_UI, strap) + 48, font = height(F_BOLD, 920, head) <= 2 ? F_BOLD : F_UI, n = height(font, 920, head), lh = font == F_BOLD ? 51 : 36;
     if (!inside(0, STRAP_Y, W, TICK_Y - STRAP_Y)) return;
+    int w = gfx_text_w(F_UI, strap) + 48;
     gfx_fill(0, STRAP_Y, w, LOW_Y - STRAP_Y, RED, 255);
     gfx_text(F_UI, 24, STRAP_Y + 33, LEFT, strap, 0xffffff, 255);
     gfx_fill(0, LOW_Y, W, TICK_Y - LOW_Y, 0xffffff, 255);
     gfx_fill(0, LOW_Y, 10, TICK_Y - LOW_Y, RED, 255);
-    wrap(font, 34, LOW_Y + 57 + gfx_cap(font) / 2 - (n - 1) * lh / 2, 920, lh, head, 0x101a30, 1000, 0);
+    if (!head[0]) return;
+    int font = bar_font(head), lh = font == F_BOLD ? 51 : 36;
+    head = fit(font, 920, 3, head);
+    wrap(font, 34, bar_y(font, head), 920, lh, head, 0x101a30, 1000, 0);
 }
 
 static void clock_chip(void) {
@@ -465,6 +517,10 @@ static void copy_from(const uint32_t *px, int b) { // what is in the clip, down 
 static uint32_t back_px[W * H]; // what is behind the people. It stays the same for a whole shot
 
 static void paint_back(int kind) {
+    static int there; // which one is in back_px: the studio by day or by night
+    int want = kind == OUTSIDE || kind == FINALLY ? 0 : cast_of[0] < 0 ? 1 : 2;
+    if (want && want == there) return;
+    there = want;
     uint32_t *screen = gfx_px;
     int l = gfx_left, t = gfx_top, r = gfx_right, b = gfx_bottom;
     gfx_px = back_px, gfx_clip(0, 0, W, H);
@@ -527,9 +583,10 @@ static int side(void) { return shots[cur].kind == FINALLY ? CLOSE_UP : shots[cur
 static int panel_x(void) { return side() == RIGHT_SIDE ? 40 : side() == CLOSE_UP ? 690 : 630; }
 static int panel_w(void) { return side() == CLOSE_UP ? 550 : 610; }
 
-static int quick_height(void) {
-    int n = height(F_BOLD, 800, story()->text);
-    return n > 4 ? 44 * height(F_UI, 800, story()->text) : 56 * n;
+static void say_in_bar(const char *text, int from) { // words[0], read out in the bar
+    int font = bar_font(text);
+    add(said[0], fit(font, 920, 3, text));
+    say(said[0], font, 34, bar_y(font, said[0]), 920, font == F_BOLD ? 51 : 36, from);
 }
 
 static void begin(uint64_t now) { // what is said, and by whom
@@ -549,17 +606,22 @@ static void begin(uint64_t now) { // what is said, and by whom
     }
     if (s->kind == TOP || s->kind == FINALLY) {
         int x = panel_x() + 30, w = panel_w() - 60;
-        add(p, story()->more[0] ? story()->more : story()->text);
+        add(p, fit(F_UI, w, 6, story()->more[0] ? story()->more : story()->text));
         say(p, F_UI, x, 274, w, 44, 600);
         if (side() == CLOSE_UP) seat(s->who, 350, 330, 1.32f, 0);
         else seat(s->who, side() == RIGHT_SIDE ? 970 : 310, 300, 1.05f, 0);
     }
     if (s->kind == OUTSIDE) {
-        weather_say(p, SAY);
-        say(p, F_UI, 34, LOW_Y + 40, 920, 37, 500);
+        char w[SAY] = "";
+        weather_say(w, sizeof w);
+        say_in_bar(w, 500);
         if (!night) seat(2, 420, 250, 1.f, 0);
     }
-    if (s->kind == QUICK) add(p, story()->more[0] ? story()->more : ""), say(p, F_UI, 420, 214 + quick_height(), 800, 44, 900);
+    if (s->kind == QUICK) { // one reads the headline, the other one adds to it
+        say_in_bar(story()->text, 300);
+        if (story()->more[0]) add(said[1], fit(F_UI, 420, 6, story()->more)), say(said[1], F_UI, 430, 254, 420, 44, 900 + len_of(said[0]) * 1000 / LETTERS);
+        for (int i = 0; i < 2; i++) seat(i, i ? 1070 : 210, 280, .92f, night ? -1 : i == s->who ? 0 : nwords - 1 ? 1 : -1);
+    }
     if (s->kind == WORLD) {
         int at = place_of(story());
         eye_from_x = eye_x, eye_from_y = eye_y;
@@ -568,7 +630,7 @@ static void begin(uint64_t now) { // what is said, and by whom
         while (eye_to_x - eye_from_x > WORLD_W / 2) eye_from_x += WORLD_W; // the short way round
         while (eye_from_x - eye_to_x > WORLD_W / 2) eye_from_x -= WORLD_W;
         eye_x = eye_from_x, eye_y = eye_from_y;
-        add(p, story()->more), say(p, F_UI, 750, 180, 460, 44, 2600);
+        add(p, fit(F_UI, 460, 8, story()->more)), say(p, F_UI, 750, 180, 460, 44, 2600);
     }
     if (s->kind == ROADS) {
         news_jams(&n);
@@ -589,7 +651,7 @@ static void begin(uint64_t now) { // what is said, and by whom
         }
         seat(0, 400, 280, .92f, night ? -1 : 0), seat(1, 880, 280, .92f, night ? -1 : 1);
     }
-    if (s->kind == HELLO || s->kind == TOP || s->kind == OUTSIDE || s->kind == FINALLY || s->kind == GOODBYE) paint_back(s->kind);
+    if (s->kind == HELLO || s->kind == TOP || s->kind == OUTSIDE || s->kind == QUICK || s->kind == FINALLY || s->kind == GOODBYE) paint_back(s->kind);
     for (int i = 0; i < nheads; i++) heads[i].blink_at = now + S(1.1) + S(.9) * i;
 }
 
@@ -621,6 +683,7 @@ static void act(void) {
     }
 }
 
+static void desk(int x) { gfx_round(x, 528, W - 2 * x, 120, 26, 0x0d2150, 255), gfx_round(x, 528, W - 2 * x, 14, 7, 0x5fa8ff, 255); }
 static void words_now(uint32_t c) { for (int i = 0; i < nwords; i++) wrap(words[i].font, words[i].x, words[i].y, words[i].w, words[i].lh, words[i].text, c, words[i].until, 0); }
 
 enum { STRIP = 160 }; // rain is drawn anew a strip at a time
@@ -665,7 +728,7 @@ static void paint(uint64_t now) { // the whole picture, as far as the clip lets 
     case HELLO: case GOODBYE:
         copy_from(back_px, TICK_Y);
         person(0), person(1);
-        gfx_round(60, 528, W - 120, 120, 26, 0x0d2150, 255), gfx_round(60, 528, W - 120, 14, 7, 0x5fa8ff, 255); // the desk
+        desk(60);
         if (s->kind == GOODBYE && !night) act();
         lower(s->kind == HELLO ? "picoframe news" : "Goodbye", "");
         words_now(0x101a30);
@@ -721,16 +784,18 @@ static void paint(uint64_t now) { // the whole picture, as far as the clip lets 
         if (reveal > 1) gfx_round(40, 440, LOGO_X - 60, 190, 28, NAVY, 130), weather_days(60, 456, LOGO_X - 100);
         break;
     case QUICK:
-        gfx_gradient(0xf4f6fa, 0xdfe6f2);
-        gfx_fill(0, 0, 360, TICK_Y, shade(what), 255);
-        icon(what, 180, 330, 1.5f);
-        gfx_text(F_TITLE, 180, 150, CENTER, (const char *[]){"1", "2", "3", "4", "5"}[s->n % 5], 0xffffff, 255);
-        gfx_text(F_UI, 420, 90, LEFT, "Quick hits", RED, 255), gfx_text(F_UI, W - 50, 90, RIGHT, story()->from, 0x5a6478, 255);
-        {
-            int f = height(F_BOLD, 800, story()->text) > 4 ? F_UI : F_BOLD;
-            wrap(f, 420, 174, 800, f == F_BOLD ? 56 : 44, story()->text, 0x101a30, 1000, 0);
+        copy_from(back_px, TICK_Y);
+        person(0), person(1);
+        desk(16);
+        if (inside(400, 40, 480, 470)) {
+            gfx_round(400, 40, 480, nwords > 1 ? 470 : 168, 28, NAVY, 235);
+            gfx_round(412, 52, 456, 144, 18, shade(what), 255);
+            gfx_text(F_BOLD, 436, 124, LEFT, "Quick hits", 0xffffff, 255);
+            for (int i = 0; i < 5; i++) gfx_round(438 + i * 46, 152, 36, 8, 4, 0xffffff, i <= s->n ? 255 : 70);
+            icon(what, 784, 124, .8f);
         }
-        words_now(0x44506a);
+        lower(story()->from, "");
+        for (int i = 0; i < nwords; i++) wrap(words[i].font, words[i].x, words[i].y, words[i].w, words[i].lh, words[i].text, i ? 0xffffff : 0x101a30, words[i].until, 0);
         break;
     case ROADS: {
         int n;
@@ -866,13 +931,14 @@ int show_draw(uint64_t now, int force) {
     news_fetch(now), fetch_map(now);
     if (now >= shot_at + (uint64_t)shots[cur].len * 1000) {
         news_stories(&n);
-        int next = cur + 1;
+        int next = cur + 1, was = shots[cur].kind;
         if (next < shot_count && shots[next].kind == ROADS && (news_jams(&n), n < 0)) next++; // nothing known, or not our state
         if (next < shot_count) cur = next;
         else run++, on_duty(), write_show(), cur = 0;
         reveal = moment_was = 0;
         begin(now);
         wipe_x = 0; // the new picture comes in from the left, behind a bar
+        if (was == QUICK && shots[cur].kind == QUICK) wipe_x = W + BAR, redraw_all(); // the same two go on
     } else if (cur < 2 && !npicked && now > shot_at + S(1)) { // it began before the news were here
         if (news_stories(&n), n) write_show();
     }

@@ -16,6 +16,8 @@ static int fake_idle(void) { return 1; }
 #define http_idle fake_idle
 #define http_body answer
 #define http_status answer_status
+static int looked;
+#define HAS_COUNT looked
 #include "../core/show.c"
 
 void check(int ok, int line, const char *what);
@@ -103,6 +105,33 @@ void test_show(const char *dir, uint64_t now) {
     for (int i = 0; i < 150; i++) now += 33000, app_draw(now);
     CHECK(shots[cur].kind == TEASE);
     app_touch(DOWN, 600, 400, now), app_touch(UP, 600, 400, now), CHECK(!saver_on());
+    // Many stories: choosing took the frame three seconds once. And a long text stays in its place.
+    static char many[60000];
+    static const char *const word[] = {"garden", "senators", "market", "whales", "tokyo", "rocket", "museum", "storm", "coach", "judge", "paris", "software", "doctor", "bridge", "music"};
+    int at = 0;
+    for (int i = 0; i < 60; i++) {
+        char w[4][8];
+        for (int k = 0; k < 4; k++) for (int q = 0; q < 8; q++) w[k][q] = q < 7 ? (char)('a' + rand() % 26) : 0;
+        at += sprintf(many + at, "<item><title>%s %s %s %s</title><description>The %s of %s has a long story to tell, longer than the one before it, and it goes on.</description></item>", w[0], word[i % 15], w[1], w[2], word[i * 2 % 15], w[3]);
+    }
+    for (int f = 0; f < 3; f++) news_give(f, many, now);
+    int n;
+    news_stories(&n), looked = 0, write_show();
+    printf("show: %d stories, %d picked, %d searches\n", n, npicked, looked);
+    CHECK(npicked >= 8 && looked < 900 * n);
+    looked = 0, write_show(), CHECK(looked < 500 * n);
+    const char *alert = "On SR 520 eastbound from the bridge to 108th Avenue there is a collision that blocks the two right lanes. The Incident Response Team and the State Patrol are on the scene. Expect long delays, use another road, and look out for people who walk on the road beside it";
+    CHECK(height(F_UI, 920, alert) > 3 && height(F_UI, 920, fit(F_UI, 920, 3, alert)) <= 3 && strstr(fit(F_UI, 920, 3, alert), "scene."));
+    CHECK(height(F_UI, 300, fit(F_UI, 300, 2, "one very long line without any end to it that goes on and on and on")) == 2);
+    CHECK(!strcmp(fit(F_UI, 920, 3, "Short."), "Short."));
+    {
+        static char j[1000];
+        snprintf(j, sizeof j, "{\"features\":[{\"attributes\":{\"EventCategoryTypeDescription\":\"Incident\",\"EventPriorityID\":2,\"Road\":\"US 2\",\"HeadlineMessage\":\"%s\",\"LastModifiedDate\":1798496000000},\"geometry\":{\"x\":-117.45,\"y\":47.70}}]}", alert);
+        weather_place("47.658 -117.426 Town"), news_give(4, j, now), app_start(HOME, now), saver_show(now);
+        while (shots[cur].kind != ROADS) cur++;
+        begin(now), app_draw(now += 33000), app_draw(now += 500000), shot_of(dir, "show_long_alert");
+        app_touch(DOWN, 600, 400, now), app_touch(UP, 600, 400, now);
+    }
     static const char *const bits[] = {"{", "}", "[", "]", "[[", "]]", "\"features\":[", "\"geometry\":{", "\"rings\":[[[", "\"paths\":[[[", "-117.4", ",", "47.6", "\"", "99999999", "\"attributes\":{"};
     for (int i = 0; i < 3000; i++) { // damaged: nothing may be read or written past the end
         int k = snprintf(answer, sizeof answer, "{\"features\":[{");
